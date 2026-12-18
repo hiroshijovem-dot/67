@@ -1,0 +1,304 @@
+class_name Atlas
+extends RefCounted
+## Atlas de texturas em pixel art: porta fiel do buildAtlas() do game.js.
+## 8 colunas x 4 linhas de tiles de 16 px, numerados como no site (0 a 30).
+## Usa o mesmo gerador mulberry32 e a mesma ordem de chamadas, entao cada pixel sai igual.
+## Tambem gera os icones isometricos da barra de itens e do inventario (iconFor do site).
+
+const TILE := 16
+const COLS := 8
+const ROWS := 4
+
+static var _img: Image = null
+static var _tex: ImageTexture = null
+static var _icons: Dictionary = {}
+
+
+## Gerador mulberry32 igual ao do site (inteiros de 32 bits emulados em 64).
+class Mulb:
+	var a: int = 0
+
+	func _init(seed_v: int) -> void:
+		a = seed_v
+
+	func next() -> float:
+		a = Atlas._i32(a + 0x6D2B79F5)
+		var t: int = Atlas._imul(a ^ Atlas._ushr(a, 15), 1 | a)
+		t = Atlas._i32(t + Atlas._imul(t ^ Atlas._ushr(t, 7), 61 | t)) ^ t
+		return float(Atlas._ushr(t ^ Atlas._ushr(t, 14), 0)) / 4294967296.0
+
+
+static func get_texture() -> ImageTexture:
+	if _tex == null:
+		_build()
+	return _tex
+
+
+## Converte (tile, u, v) do site para UV da Godot: v de cima para baixo, com a mesma margem de 0.0008.
+static func tile_uv(tile: int, u: float, v: float) -> Vector2:
+	var e: float = 0.0008
+	var uu: float = u * (1.0 - 2.0 * e) + e
+	var vv: float = v * (1.0 - 2.0 * e) + e
+	return Vector2((float(tile % COLS) + uu) / float(COLS), (float(tile / COLS) + 1.0 - vv) / float(ROWS))
+
+
+static func _i32(v: int) -> int:
+	v = v & 0xFFFFFFFF
+	if v >= 0x80000000:
+		v -= 0x100000000
+	return v
+
+
+static func _ushr(v: int, n: int) -> int:
+	return (v & 0xFFFFFFFF) >> n
+
+
+## Math.imul: multiplica e devolve os 32 bits baixos com sinal, sem estourar 64 bits.
+static func _imul(a: int, b: int) -> int:
+	var al: int = a & 0xFFFFFFFF
+	var bl: int = b & 0xFFFFFFFF
+	var r: int = (al * (bl & 0xFFFF) + ((((al * (bl >> 16)) & 0xFFFF) << 16))) & 0xFFFFFFFF
+	return _i32(r)
+
+
+static func _build() -> void:
+	_img = Image.create(TILE * COLS, TILE * ROWS, false, Image.FORMAT_RGBA8)
+	_img.fill(Color(0, 0, 0, 0))
+	for t in [0, 2, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 14, 16, 17, 18, 13, 19, 20, 21, 22, 23, 25, 26, 27, 28, 29, 30, 24]:
+		_paint(t)
+	_tex = ImageTexture.create_from_image(_img)
+
+
+static func _paint(tile: int) -> void:
+	var r := Mulb.new(tile * 977 + 5)
+	var ox: int = (tile % COLS) * TILE
+	var oy: int = (tile / COLS) * TILE
+	for y in range(TILE):
+		for x in range(TILE):
+			var c: Array = _pixel(tile, x, y, r)
+			var a: float = c[3] if c.size() > 3 else 255.0
+			_img.set_pixel(ox + x, oy + y, Color(
+				clampf(c[0] / 255.0, 0.0, 1.0), clampf(c[1] / 255.0, 0.0, 1.0), clampf(c[2] / 255.0, 0.0, 1.0), clampf(a / 255.0, 0.0, 1.0)))
+
+
+## cor com variacao aleatoria (jit do site): uma chamada de r por pixel
+static func _jit(c: Array, r: Mulb, k: float) -> Array:
+	var d: float = (r.next() - 0.5) * 2.0 * k
+	return [c[0] + d, c[1] + d, c[2] + d, 255.0]
+
+
+static func _sh(c: Array, k: float) -> Array:
+	return [c[0] * k, c[1] * k, c[2] * k, c[3] if c.size() > 3 else 255.0]
+
+
+static func _grass_top(r: Mulb) -> Array:
+	var c: Array = _jit([88, 160, 58], r, 18)
+	return _sh(c, 0.78) if r.next() < 0.08 else c
+
+
+static func _dirt(r: Mulb) -> Array:
+	var c: Array = _jit([134, 96, 67], r, 14)
+	if r.next() < 0.06:
+		return _sh(c, 0.7)
+	if r.next() < 0.04:
+		return _sh(c, 1.2)
+	return c
+
+
+static func _plaster(c: Array, x: int, y: int, r: Mulb) -> Array:
+	var v: Array = _jit(c, r, 7)
+	return _sh(v, 0.9) if y % 8 == 7 else v
+
+
+static func _ore(dot_c: Array, x: int, y: int, r: Mulb) -> Array:
+	var c: Array = _jit([126, 126, 132], r, 12)
+	var cluster: bool = JsNoise.hash2((x >> 1) * 7 + 11, (y >> 1) * 5 + 3) > 0.7 and r.next() < 0.8
+	return _jit(dot_c, r, 14) if cluster else c
+
+
+static func _pixel(t: int, x: int, y: int, r: Mulb) -> Array:
+	match t:
+		0:
+			return _grass_top(r)
+		1:
+			var edge: int = 3 + (1 if JsNoise.hash2(x * 3 + 1, 77) < 0.5 else 0) + (1 if JsNoise.hash2(x * 5 + 9, 31) < 0.25 else 0)
+			return _grass_top(r) if y < edge else _dirt(r)
+		2:
+			return _dirt(r)
+		3:
+			var c: Array = _jit([126, 126, 132], r, 12)
+			var blob: float = sin(x * 1.7 + y * 0.9) + cos(y * 1.9 - x * 0.6)
+			if blob > 1.1:
+				return _sh(c, 0.82)
+			if blob < -1.2:
+				return _sh(c, 1.12)
+			return c
+		4:
+			return _jit([220, 205, 148], r, 9)
+		5:
+			var col: float = 0.82 + JsNoise.hash2(x, 5) * 0.3
+			return _sh(_jit([104, 78, 48], r, 8), col)
+		6:
+			var d: float = maxf(absf(x - 7.5), absf(y - 7.5))
+			if d > 6.5:
+				return _jit([88, 64, 38], r, 8)
+			return _jit([168, 132, 82] if int(floorf(d)) % 2 != 0 else [140, 106, 62], r, 8)
+		7:
+			var v: float = r.next()
+			var lc: Array = _jit([50, 122, 46], r, 20)
+			if v < 0.14:
+				return _sh(lc, 0.55)
+			if v > 0.9:
+				return _sh(lc, 1.35)
+			return lc
+		8:
+			var row: int = y >> 2
+			if y % 4 == 3:
+				return [112.0, 80.0, 44.0, 255.0]
+			var pc: Array = _jit([182, 142, 86] if row % 2 != 0 else [170, 130, 78], r, 7)
+			return _sh(pc, 0.7) if (x + row * 5) % 16 == 0 else pc
+		9:
+			var big_t: float = TAU / 16.0
+			var s: float = sin((2 * x + y) * big_t) * 0.5 + cos((3 * y - x) * big_t) * 0.5
+			if r.next() < 0.035:
+				return [175.0, 228.0, 255.0, 205.0]
+			return [38.0 + s * 14.0, 122.0 + s * 18.0, 202.0 + s * 16.0, 188.0]
+		10:
+			var brow: int = y >> 2
+			var off: int = (brow % 2) * 4
+			if y % 4 == 3 or (x + off) % 8 == 7:
+				return _jit([196, 192, 184], r, 6)
+			return _jit([158, 66, 52], r, 14)
+		11:
+			return _jit([241, 246, 251], r, 6)
+		12:
+			var sedge: int = 4 + (1 if JsNoise.hash2(x * 3 + 4, 12) < 0.5 else 0)
+			return _jit([241, 246, 251], r, 6) if y < sedge else _dirt(r)
+		13:
+			var e: bool = x == 0 or y == 0 or x == 15 or y == 15
+			if e:
+				return [200.0, 230.0, 245.0, 230.0]
+			if (x == y and x > 2 and x < 7) or (x == y + 1 and x > 3 and x < 7):
+				return [255.0, 255.0, 255.0, 170.0]
+			return [190.0, 225.0, 245.0, 38.0]
+		14:
+			var b: float = sin(x * 1.3 + y * 0.7) + cos(y * 1.5 - x * 0.9) + sin((x + y) * 0.8)
+			if b > 1.5:
+				return _jit([120, 32, 10], r, 10)
+			if b < -1.2:
+				return _jit([255, 214, 70], r, 14)
+			return _jit([238, 108, 22], r, 22)
+		15:
+			var c15: Array = _jit([178, 160, 112], r, 8)
+			return _sh(c15, 0.8) if r.next() < 0.07 else c15
+		16:
+			var lamp_edge: bool = x == 0 or y == 0 or x == 15 or y == 15
+			if lamp_edge:
+				return [120.0, 92.0, 40.0, 255.0]
+			if absf(x - 7.5) < 3 and absf(y - 7.5) < 3:
+				return _jit([255, 250, 214], r, 6)
+			return _jit([255, 200, 100], r, 12)
+		17:
+			var c17: Array = _jit([156, 156, 162], r, 10)
+			return [215.0, 215.0, 222.0, 255.0] if r.next() < 0.05 else c17
+		18:
+			var blob2: float = sin(x * 1.3 + y * 0.8) + cos(y * 1.7 - x * 0.5)
+			var c18: Array = _jit([112, 112, 120], r, 12)
+			if blob2 > 1.2:
+				return _sh(c18, 0.78)
+			if blob2 < -1.1:
+				return _sh(c18, 1.18)
+			return c18
+		19:
+			return _plaster([64, 128, 196], x, y, r)
+		20:
+			return _plaster([232, 120, 164], x, y, r)
+		21:
+			return _plaster([242, 204, 74], x, y, r)
+		22:
+			return _plaster([96, 178, 102], x, y, r)
+		23:
+			return _ore([34, 34, 40], x, y, r)
+		25:
+			return _ore([206, 160, 120], x, y, r)
+		26:
+			return _ore([250, 206, 60], x, y, r)
+		27:
+			return _ore([110, 232, 236], x, y, r)
+		28:
+			if (x == 0 or x == 15 or y % 5 == 2) and r.next() < 0.2:
+				return [235.0, 235.0, 215.0, 255.0]
+			var rib: float = 1.12 if x % 4 == 1 else (1.0 if x % 4 == 2 else 0.86)
+			return _sh(_jit([62, 134, 60], r, 10), rib)
+		29:
+			var dc: float = Vector2(x - 7.5, y - 7.5).length()
+			if dc > 6.0:
+				return _sh(_jit([48, 110, 48], r, 8), 0.8)
+			return _jit([84, 160, 70], r, 10)
+		30:
+			if r.next() < 0.12:
+				return _jit([226, 236, 242], r, 6)
+			var pc30: Array = _jit([30, 78, 66], r, 14)
+			return _sh(pc30, 0.85 if r.next() < 0.5 else 1.05)
+		24:
+			var on_stalk: bool = x == 3 or x == 8 or x == 12
+			var leaf: bool = (x == 5 or x == 10) and y > 6 and y < 13
+			if not (on_stalk or leaf) or r.next() < 0.1:
+				return [0.0, 0.0, 0.0, 0.0]
+			var c24: Array = _jit([54, 150, 66], r, 22)
+			return [c24[0], c24[1], c24[2], 255.0]
+	return [0.0, 0.0, 0.0, 0.0]
+
+
+## Icone isometrico de um bloco (40x40): mesma composicao do iconFor() do site.
+static func icon(id: int) -> ImageTexture:
+	if _icons.has(id):
+		return _icons[id]
+	get_texture()
+	var img := Image.create(40, 40, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var tl: Array = Blk.tiles_of(id)
+	var k: float = 18.0 / 16.0
+	_draw_face(img, tl[0], k, 0.5 * k, -k, 0.5 * k, 20.0, 2.0, 0.0)
+	_draw_face(img, tl[2], k, 0.5 * k, 0.0, k, 2.0, 11.0, 0.18)
+	_draw_face(img, tl[2], k, -0.5 * k, 0.0, k, 20.0, 20.0, 0.34)
+	var tex := ImageTexture.create_from_image(img)
+	_icons[id] = tex
+	return tex
+
+
+## Desenha um tile do atlas pelo transform (a,b,c,d,e,f) do canvas, com vizinho mais proximo.
+## Depois aplica a sombra preta (shade) sobre todo o paralelogramo, como o fillRect do site.
+static func _draw_face(img: Image, tile: int, a: float, b: float, c: float, d: float, e: float, f: float, shade: float) -> void:
+	var ox: int = (tile % COLS) * TILE
+	var oy: int = (tile / COLS) * TILE
+	var det: float = a * d - c * b
+	if absf(det) < 0.0001:
+		return
+	for Y in range(40):
+		for X in range(40):
+			var px: float = X + 0.5 - e
+			var py: float = Y + 0.5 - f
+			var sx: float = (d * px - c * py) / det
+			var sy: float = (-b * px + a * py) / det
+			if sx < 0.0 or sx >= float(TILE) or sy < 0.0 or sy >= float(TILE):
+				continue
+			var src: Color = _img.get_pixel(ox + int(sx), oy + int(sy))
+			var dst: Color = img.get_pixel(X, Y)
+			dst = _over(dst, src)
+			if shade > 0.0:
+				dst = _over(dst, Color(0, 0, 0, shade))
+			img.set_pixel(X, Y, dst)
+
+
+## Composicao source-over (cor sem pre-multiplicar).
+static func _over(dst: Color, src: Color) -> Color:
+	var sa: float = src.a
+	var da: float = dst.a
+	var oa: float = sa + da * (1.0 - sa)
+	if oa <= 0.0:
+		return Color(0, 0, 0, 0)
+	var r: float = (src.r * sa + dst.r * da * (1.0 - sa)) / oa
+	var g: float = (src.g * sa + dst.g * da * (1.0 - sa)) / oa
+	var bl: float = (src.b * sa + dst.b * da * (1.0 - sa)) / oa
+	return Color(r, g, bl, oa)

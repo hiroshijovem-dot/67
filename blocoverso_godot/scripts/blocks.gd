@@ -64,47 +64,37 @@ static func name_of(id: int) -> String:
 	return "?"
 
 
-## Cor media de cada bloco por face: slot 0 topo, 1 base, 2 lado (substitui o atlas de texturas por enquanto).
-static func color_of(id: int, slot: int) -> Color:
+## Tiles do atlas por face: [topo, base, lado]. Mesma tabela BLOCKS do game.js.
+static func tiles_of(id: int) -> Array:
 	match id:
-		GRASS:
-			if slot == 0: return Color(0.35, 0.63, 0.23)
-			if slot == 1: return Color(0.53, 0.38, 0.26)
-			return Color(0.45, 0.5, 0.25)
-		DIRT: return Color(0.53, 0.38, 0.26)
-		STONE: return Color(0.5, 0.5, 0.52)
-		SAND: return Color(0.87, 0.81, 0.6)
-		LOG:
-			if slot == 0: return Color(0.6, 0.45, 0.27)
-			return Color(0.38, 0.27, 0.17)
-		LEAVES: return Color(0.25, 0.52, 0.2)
-		PLANKS: return Color(0.69, 0.52, 0.31)
-		WATER: return Color(0.3, 0.6, 0.9)
-		BRICK: return Color(0.62, 0.3, 0.25)
-		SNOW:
-			if slot == 0: return Color(0.95, 0.96, 0.98)
-			if slot == 1: return Color(0.53, 0.38, 0.26)
-			return Color(0.85, 0.88, 0.9)
-		GLASS: return Color(0.7, 0.85, 0.95)
-		LAVA: return Color(1.0, 0.45, 0.1)
-		SANDW: return Color(0.6, 0.55, 0.42)
-		LAMP: return Color(1.0, 0.9, 0.55)
-		MOONDUST: return Color(0.6, 0.6, 0.62)
-		MOONROCK: return Color(0.45, 0.45, 0.48)
-		ALGA: return Color(0.25, 0.6, 0.35)
-		TBLUE: return Color(0.25, 0.45, 0.85)
-		TPINK: return Color(0.9, 0.47, 0.67)
-		TYELLOW: return Color(0.95, 0.8, 0.25)
-		TGREEN: return Color(0.3, 0.7, 0.38)
-		COAL_ORE: return Color(0.22, 0.22, 0.24)
-		IRON_ORE: return Color(0.8, 0.62, 0.5)
-		GOLD_ORE: return Color(0.95, 0.8, 0.25)
-		DIAMOND_ORE: return Color(0.5, 0.9, 0.9)
-		CACTUS:
-			if slot == 0: return Color(0.25, 0.55, 0.2)
-			return Color(0.2, 0.5, 0.18)
-		PINE: return Color(0.12, 0.32, 0.2)
-	return Color(1.0, 0.0, 1.0)
+		GRASS: return [0, 2, 1]
+		DIRT: return [2, 2, 2]
+		STONE: return [3, 3, 3]
+		SAND: return [4, 4, 4]
+		LOG: return [6, 6, 5]
+		LEAVES: return [7, 7, 7]
+		PLANKS: return [8, 8, 8]
+		WATER: return [9, 9, 9]
+		BRICK: return [10, 10, 10]
+		SNOW: return [11, 2, 12]
+		GLASS: return [13, 13, 13]
+		LAVA: return [14, 14, 14]
+		SANDW: return [15, 15, 15]
+		LAMP: return [16, 16, 16]
+		MOONDUST: return [17, 17, 17]
+		MOONROCK: return [18, 18, 18]
+		ALGA: return [24, 24, 24]
+		TBLUE: return [19, 19, 19]
+		TPINK: return [20, 20, 20]
+		TYELLOW: return [21, 21, 21]
+		TGREEN: return [22, 22, 22]
+		COAL_ORE: return [23, 23, 23]
+		IRON_ORE: return [25, 25, 25]
+		GOLD_ORE: return [26, 26, 26]
+		DIAMOND_ORE: return [27, 27, 27]
+		CACTUS: return [29, 28, 28]
+		PINE: return [30, 30, 30]
+	return [0, 0, 0]
 
 
 ## Opaco = bloqueia a visao e gera face (igual ao isOpaque do JS).

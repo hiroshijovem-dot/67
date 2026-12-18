@@ -1,13 +1,13 @@
 class_name Mesher
 extends RefCounted
 ## Malha de um chunk: faces visiveis, oclusao ambiente, luz do ceu e das lanternas,
-## lava que brilha e mar com tres biomas (cor, rugosidade e profundidade para o shader).
+## textura do atlas (UV igual ao buildMesh do site), lava que brilha e mar com tres biomas.
 
 const AOB := [0.5, 0.66, 0.83, 1.0]
 const FACE_N := [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]]
 const FACE_SLOT := [2, 2, 1, 0, 2, 2]
 const FACE_SH := [0.86, 0.86, 0.6, 1.0, 0.76, 0.76]
-## vertices de cada face: [x, y, z] (os dois ultimos valores do JS, de UV, nao sao usados)
+## vertices de cada face: [x, y, z] (mesma ordem do FACES do game.js)
 const FACE_C := [
 	[[0, 1, 0], [0, 0, 0], [0, 1, 1], [0, 0, 1]],
 	[[1, 1, 1], [1, 0, 1], [1, 1, 0], [1, 0, 0]],
@@ -16,9 +16,18 @@ const FACE_C := [
 	[[1, 0, 0], [0, 0, 0], [1, 1, 0], [0, 1, 0]],
 	[[0, 0, 1], [1, 0, 1], [0, 1, 1], [1, 1, 1]],
 ]
+## coordenadas de textura de cada vertice (u, v) no tile, como no FACES do site
+const FACE_UV := [
+	[[0, 1], [0, 0], [1, 1], [1, 0]],
+	[[0, 1], [0, 0], [1, 1], [1, 0]],
+	[[1, 0], [0, 0], [1, 1], [0, 1]],
+	[[1, 1], [0, 1], [1, 0], [0, 0]],
+	[[0, 0], [1, 0], [0, 1], [1, 1]],
+	[[0, 0], [1, 0], [0, 1], [1, 1]],
+]
 ## mar: cor rasa, cor funda e rugosidade por bioma (tropical, temperado, frio)
-static var SEA_SH: Array = [Color(0.52, 1.06, 1.0), Color(0.44, 0.82, 0.86), Color(0.66, 0.86, 0.9)]
-static var SEA_DP: Array = [Color(0.16, 0.78, 0.92), Color(0.08, 0.4, 0.6), Color(0.32, 0.5, 0.62)]
+static var SEA_SH: Array = [Color(0.42, 0.9, 0.92), Color(0.44, 0.82, 0.86), Color(0.66, 0.86, 0.9)]
+static var SEA_DP: Array = [Color(0.03, 0.3, 0.52), Color(0.08, 0.4, 0.6), Color(0.32, 0.5, 0.62)]
 const SEA_ROUGH := [0.8, 1.0, 1.4]
 static var face_ao: Array = []
 
@@ -27,7 +36,8 @@ class Buf:
 	var p := PackedVector3Array()
 	var n := PackedVector3Array()
 	var c := PackedColorArray()
-	var u := PackedVector2Array()
+	var uv := PackedVector2Array()   # textura do atlas (blocos opacos, vidro, lava, lanterna, alga)
+	var wv := PackedVector2Array()   # agua: espuma (x) e rugosidade (y), para o shader
 	var idx := PackedInt32Array()
 
 
@@ -64,6 +74,17 @@ static func _blk(world, data: PackedByteArray, bx: int, bz: int, x: int, y: int,
 	return world.get_block(bx + x, y, bz + z)
 
 
+## Distancia (em blocos) da coluna ate a agua do mar mais proxima, ate 6 blocos (wetOf do site).
+static func _wet(world, data: PackedByteArray, bx: int, bz: int, x: int, z: int) -> float:
+	var best: int = 49
+	for dz in range(-6, 7):
+		for dx in range(-6, 7):
+			var d2: int = dx * dx + dz * dz
+			if d2 < best and _blk(world, data, bx, bz, x + dx, Gen.SEA, z + dz) == Blk.WATER:
+				best = d2
+	return sqrt(float(best))
+
+
 ## Monta as 4 superficies do chunk: opaco, vidro, agua e algas.
 static func build(world, cd: ChunkData) -> Array:
 	if face_ao.is_empty():
@@ -92,6 +113,10 @@ static func build(world, cd: ChunkData) -> Array:
 				yy -= 1
 			col_top[z * Gen.CS + x] = yy + 1
 			sea_type[z * Gen.CS + x] = Gen.sea_bio_at(bx + x, bz + z)
+	# cache de umidade da areia: calculado so quando a coluna tem areia (-1 = ainda nao calculado)
+	var wet: Array = []
+	wet.resize(Gen.CS * Gen.CS)
+	wet.fill(-1.0)
 	for y in range(0, top + 1):
 		for z in range(Gen.CS):
 			for x in range(Gen.CS):
@@ -115,16 +140,17 @@ static func build(world, cd: ChunkData) -> Array:
 					else:
 						if nid == id or Blk.is_opaque(nid):
 							continue
-					_face(world, data, bx, bz, x, y, z, id, fi, B, col_top, lamps, bio_arr, sea_type)
+					_face(world, data, bx, bz, x, y, z, id, fi, B, col_top, lamps, bio_arr, sea_type, wet)
 	return [bo, bt, bw, ba]
 
 
-static func _face(world, data: PackedByteArray, bx: int, bz: int, x: int, y: int, z: int, id: int, fi: int, B: Buf, col_top: PackedInt32Array, lamps: Array, bio_arr: PackedByteArray, sea_type: PackedByteArray) -> void:
+static func _face(world, data: PackedByteArray, bx: int, bz: int, x: int, y: int, z: int, id: int, fi: int, B: Buf, col_top: PackedInt32Array, lamps: Array, bio_arr: PackedByteArray, sea_type: PackedByteArray, wet: Array) -> void:
 	var fc: Array = FACE_C[fi]
 	var nrm: Array = FACE_N[fi]
 	var slot: int = FACE_SLOT[fi]
 	var shade: float = FACE_SH[fi]
 	var opaque: bool = Blk.is_opaque(id)
+	var tile: int = Blk.tiles_of(id)[slot]
 	var base: int = B.p.size()
 	var sky: float = 1.0
 	var glow: float = 0.0
@@ -158,7 +184,8 @@ static func _face(world, data: PackedByteArray, bx: int, bz: int, x: int, y: int
 		while yy >= 0 and wdepth < 10 and _blk(world, data, bx, bz, x, yy, z) == Blk.WATER:
 			wdepth += 1
 			yy -= 1
-	var sea: int = sea_type[z * Gen.CS + x]
+	var col_i: int = z * Gen.CS + x
+	var sea: int = sea_type[col_i]
 	var aoA: Array = [0, 0, 0, 0]
 	for k in range(4):
 		var v: Array = fc[k]
@@ -183,38 +210,71 @@ static func _face(world, data: PackedByteArray, bx: int, bz: int, x: int, y: int
 				var a2: int = 1 if Blk.is_opaque(_blk(world, data, bx, bz, x + o1.x, y, z + o1.z)) else 0
 				var a3: int = 1 if Blk.is_opaque(_blk(world, data, bx, bz, x + o2.x, y, z + o2.z)) else 0
 				foam = minf(1.0, float(a1 + a2 + a3) * 0.65)
-			var dd: float = minf(1.0, float(wdepth) / 8.0)
+			var dd: float = minf(1.0, float(wdepth) / 6.0)
 			var sh2: float = 1.0 if fi == 3 else 0.82
 			var colr: Color = (SEA_SH[sea] as Color).lerp(SEA_DP[sea] as Color, dd) * sh2
 			B.c.append(Color(colr.r, colr.g, colr.b, dd))
-			B.u.append(Vector2(foam, SEA_ROUGH[sea]))
-		elif id == Blk.LAVA:
-			B.c.append(Color(1.3, 1.2, 1.1, 1.0))
-		elif id == Blk.LAMP:
-			B.c.append(Color(1.25, 1.12, 0.8, 1.0))
+			B.wv.append(Vector2(foam, SEA_ROUGH[sea]))
 		else:
-			var c: float = shade * AOB[ao]
-			var tint: Color = Blk.color_of(id, slot)
-			if id == Blk.GRASS and slot == 0 and bio_arr[z * Gen.CS + x] == Gen.BIO_FOREST:
-				tint = tint * Color(0.72, 0.94, 0.7, 1.0)
-			B.c.append(Color(
-				c * sky * tint.r + glow * 0.9 + lamp * 1.0,
-				c * sky * tint.g + glow * 0.38 + lamp * 0.85,
-				c * sky * tint.b + glow * 0.08 + lamp * 0.45, 1.0))
-	# dois triangulos por face; a ordem invertida e a do lado frontal do Godot (horario)
+			var uvc: Array = FACE_UV[fi][k]
+			B.uv.append(Atlas.tile_uv(tile, uvc[0], uvc[1]))
+			if id == Blk.LAVA:
+				B.c.append(Color(1.3, 1.2, 1.1, 1.0))
+			elif id == Blk.LAMP:
+				B.c.append(Color(1.25, 1.12, 0.8, 1.0))
+			else:
+				# a textura ja traz a cor do bloco; aqui so entram a luz, a tinta do bioma e a umidade da areia
+				var c: float = shade * AOB[ao]
+				var tr: float = 1.0
+				var tg: float = 1.0
+				var tb: float = 1.0
+				if id == Blk.GRASS and slot == 0 and bio_arr[col_i] == Gen.BIO_FOREST:
+					tr = 0.72
+					tg = 0.94
+					tb = 0.7
+				if id == Blk.SAND or id == Blk.SANDW:
+					if wet[col_i] < 0.0:
+						wet[col_i] = _wet(world, data, bx, bz, x, z)
+					var t: float = minf(1.0, float(wet[col_i]) / 6.0)
+					var sm: float = t * t * (3.0 - 2.0 * t)
+					tr = 0.42 + 0.61 * sm
+					tg = 0.38 + 0.62 * sm
+					tb = 0.32 + 0.5 * sm
+				B.c.append(Color(
+					c * sky * tr + glow * 0.9 + lamp * 1.0,
+					c * sky * tg + glow * 0.38 + lamp * 0.85,
+					c * sky * tb + glow * 0.08 + lamp * 0.45, 1.0))
+	# dois triangulos por face; a orientacao de cada um e conferida contra a normal (frente = horario no Godot)
+	var n3 := Vector3(nrm[0], nrm[1], nrm[2])
 	if aoA[0] + aoA[3] > aoA[1] + aoA[2]:
-		B.idx.append_array([base, base + 3, base + 1, base, base + 2, base + 3])
+		_tri(B, base, base + 1, base + 3, n3)
+		_tri(B, base, base + 3, base + 2, n3)
 	else:
-		B.idx.append_array([base, base + 2, base + 1, base + 2, base + 3, base + 1])
+		_tri(B, base, base + 1, base + 2, n3)
+		_tri(B, base + 2, base + 1, base + 3, n3)
 
 
-## Alga: dois planos cruzados por bloco (sem balanco por enquanto).
+## Acrescenta um triangulo com a frente virada para fora: no Godot a frente e horaria, entao o produto
+## vetorial (b - a) x (c - a) tem que apontar para dentro (contra a normal). Se nao, troca b e c.
+static func _tri(B: Buf, a: int, b: int, c: int, n: Vector3) -> void:
+	var pa: Vector3 = B.p[a]
+	var cr: Vector3 = (B.p[b] - pa).cross(B.p[c] - pa)
+	if cr.dot(n) > 0.0:
+		B.idx.append_array([a, c, b])
+	else:
+		B.idx.append_array([a, b, c])
+
+
+## Alga: dois planos cruzados por bloco, com a textura do tile 24 e cor por coluna (como no site).
 static func _algae(B: Buf, bx: int, bz: int, x: int, y: int, z: int) -> void:
 	var x0: float = float(bx + x)
 	var z0: float = float(bz + z)
 	var y0: float = float(y)
 	var y1: float = float(y + 1)
-	var col := Color(0.25, 0.6, 0.35, 1.0)
+	var wx: int = bx + x
+	var wz: int = bz + z
+	var shade: float = 0.8 + JsNoise.hash2(wx * 3 + 1, wz * 5 + 7) * 0.3
+	var col := Color(shade, shade * 1.05, shade * 0.95, 1.0)
 	var quads := [[x0, z0, x0 + 1.0, z0 + 1.0], [x0 + 1.0, z0, x0, z0 + 1.0]]
 	for q in quads:
 		var b: int = B.p.size()
@@ -222,6 +282,10 @@ static func _algae(B: Buf, bx: int, bz: int, x: int, y: int, z: int) -> void:
 		B.p.append(Vector3(q[2], y0, q[3]))
 		B.p.append(Vector3(q[2], y1, q[3]))
 		B.p.append(Vector3(q[0], y1, q[1]))
+		B.uv.append(Atlas.tile_uv(24, 0.0, 0.0))
+		B.uv.append(Atlas.tile_uv(24, 1.0, 0.0))
+		B.uv.append(Atlas.tile_uv(24, 1.0, 1.0))
+		B.uv.append(Atlas.tile_uv(24, 0.0, 1.0))
 		for k in range(4):
 			B.n.append(Vector3.UP)
 			B.c.append(col)

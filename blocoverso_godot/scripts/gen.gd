@@ -30,6 +30,9 @@ static var fav_cache: Dictionary = {}
 static var bridge_cache: Dictionary = {}
 static var spawn_cache: Array = []
 static var spawn_seed: int = -1
+## Modo de teste: uma ilha de areia no meio do mar (so areia e agua), para ajustar a agua.
+static var island: bool = false
+const ISLAND_R := 20.0
 
 
 static func reset_caches() -> void:
@@ -410,7 +413,54 @@ static func top_y(data: PackedByteArray) -> int:
 
 
 # ---------------------------------------------------------------- chunk completo
+## Altura da ilha: cupula de areia no centro, que desce suave ate o fundo arenoso do mar.
+static func island_h(x: float, z: float) -> int:
+	var d: float = sqrt(x * x + z * z)
+	var h: float
+	if d <= ISLAND_R:
+		var t: float = d / ISLAND_R
+		h = float(SEA + 5) - 6.0 * t * t
+	else:
+		h = float(SEA - 1) - 0.5 * (d - ISLAND_R)
+	return maxi(12, floori(h))
+
+
+static func _gen_island(cx: int, cz: int, edits: Dictionary) -> ChunkData:
+	var data := PackedByteArray()
+	data.resize(CS * CH * CS)
+	var bx: int = cx * CS
+	var bz: int = cz * CS
+	var bio_arr := PackedByteArray()
+	bio_arr.resize(CS * CS)
+	for z in range(CS):
+		for x in range(CS):
+			var h: int = island_h(float(bx + x), float(bz + z))
+			bio_arr[z * CS + x] = BIO_PLAINS
+			for y in range(h + 1):
+				var id: int = Blk.STONE
+				if y == h:
+					id = Blk.SANDW if h <= SEA + 1 else Blk.SAND
+				elif y >= h - 3:
+					id = Blk.SAND
+				data[cidx(x, y, z)] = id
+			for y in range(h + 1, SEA + 1):
+				data[cidx(x, y, z)] = Blk.WATER
+	var e = edits.get(str(cx) + "," + str(cz))
+	if e != null:
+		for k in e:
+			data[int(k)] = int(e[k])
+	var cd := ChunkData.new()
+	cd.cx = cx
+	cd.cz = cz
+	cd.data = data
+	cd.bio = bio_arr
+	cd.max_y = top_y(data)
+	return cd
+
+
 static func gen_chunk(cx: int, cz: int, edits: Dictionary) -> ChunkData:
+	if island:
+		return _gen_island(cx, cz, edits)
 	var data := PackedByteArray()
 	data.resize(CS * CH * CS)
 	var bx: int = cx * CS
@@ -541,6 +591,8 @@ static func gen_chunk(cx: int, cz: int, edits: Dictionary) -> ChunkData:
 
 # ---------------------------------------------------------------- spawn na praia
 static func find_spawn() -> Array:
+	if island:
+		return [0, island_h(0.0, 0.0), 0, 0.0]
 	if not spawn_cache.is_empty() and spawn_seed == JsNoise.seed:
 		return spawn_cache
 	var v: Array = []

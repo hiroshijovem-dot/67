@@ -1,12 +1,15 @@
 extends Node3D
 ## Blocoverso (Godot): cena principal. Liga mundo, jogador, camera, luz, ceu com nevoa,
-## interface, controles e salvamento.
+## interface (no mesmo visual do style.css do site), controles e salvamento.
 
 const SAVE_PATH := "user://blocoverso_godot.json"
 const RD := 4
 const LOOK := 0.0022
 const HOT_DEFAULT := [1, 2, 3, 4, 5, 7, 9, 11, 6, 14]
 const SEA_NAMES := ["Mar tropical", "Mar temperado", "Mar frio"]
+## Teste: so uma ilha de areia no mar (para ajustar a agua). Mude para false para o mundo normal.
+const ISLAND_TEST := true
+const SHADER_DIFF := "shader_type canvas_item;\nuniform sampler2D screen_tex : hint_screen_texture, filter_nearest;\nvoid fragment() {\n\tvec3 bg = texture(screen_tex, SCREEN_UV).rgb;\n\tCOLOR = vec4(abs(bg - vec3(1.0)), 1.0);\n}\n"
 
 var world: World
 var player: Player
@@ -30,8 +33,13 @@ var bio_name: String = ""
 var sea_name: String = ""
 var info_label: Label
 var msg_label: Label
-var slot_styles: Array = []
-var slot_counts: Array = []
+var hot_slots: Array = []       # dicionario por slot da barra: panel, icon, count, num
+var inv_root: Control
+var inv_grid: GridContainer
+var inv_hint: Label
+var inv_open: bool = false
+var mono_reg: SystemFont
+var mono_bold: SystemFont
 
 
 func _ready() -> void:
@@ -42,12 +50,14 @@ func _ready() -> void:
 		randomize()
 		seed_val = randi() % 1000000000
 	JsNoise.seed = seed_val
+	Gen.island = ISLAND_TEST
 	Gen.reset_caches()
 	_load_inventory(sd)
 	_setup_environment()
 	world = World.new()
 	add_child(world)
 	world.edits = _load_edits(sd)
+	world.mat_water.set_shader_parameter("sky_color", Color(0.53, 0.77, 1.0))
 	player = Player.new(world)
 	_spawn_player(3.0)
 	# gera o chunk do jogador antes do primeiro quadro (senao ele cai no vazio)
@@ -84,6 +94,7 @@ func _setup_environment() -> void:
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-55.0, 35.0, 0.0)
 	sun.light_energy = 0.95
+	sun.shadow_enabled = false
 	add_child(sun)
 	camera = Camera3D.new()
 	camera.fov = 72.0
@@ -125,79 +136,216 @@ func _respawn() -> void:
 	_spawn_player(3.0)
 
 
-# ---------------------------------------------------------------- interface
+# ---------------------------------------------------------------- interface (estilo style.css)
+func _fonts() -> void:
+	if mono_reg != null:
+		return
+	# "Courier New", monospace, como no site
+	mono_reg = SystemFont.new()
+	mono_reg.font_names = PackedStringArray(["Courier New", "Liberation Mono", "DejaVu Sans Mono", "monospace"])
+	mono_bold = SystemFont.new()
+	mono_bold.font_names = mono_reg.font_names
+	mono_bold.font_weight = 700
+
+
+func _label(size: int, bold: bool, shadow: int) -> Label:
+	var l := Label.new()
+	l.add_theme_font_override("font", mono_bold if bold else mono_reg)
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", Color(1, 1, 1))
+	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0))
+	l.add_theme_constant_override("shadow_offset_x", shadow)
+	l.add_theme_constant_override("shadow_offset_y", shadow)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return l
+
+
+func _slot_style(bg: Color, border: Color, bw: int) -> StyleBoxFlat:
+	var st := StyleBoxFlat.new()
+	st.bg_color = bg
+	st.border_color = border
+	st.set_border_width_all(bw)
+	st.set_corner_radius_all(3)
+	return st
+
+
+## Um slot de 52x52 (box-sizing border-box, como no CSS): icone 40x40 centralizado,
+## contagem no canto inferior direito e, na barra, o numero no canto superior esquerdo.
+func _make_slot(bw: int, with_num: bool) -> Dictionary:
+	var p := Panel.new()
+	p.custom_minimum_size = Vector2(52, 52)
+	p.size = Vector2(52, 52)
+	p.mouse_filter = Control.MOUSE_FILTER_STOP
+	var icon := TextureRect.new()
+	icon.position = Vector2(6, 6)
+	icon.size = Vector2(40, 40)
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.add_child(icon)
+	var count := _label(11, true, 1)
+	count.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var inset_r: int = 5 if bw == 3 else 4
+	var inset_b: int = 4 if bw == 3 else 3
+	count.offset_right = -inset_r
+	count.offset_bottom = -inset_b
+	count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	count.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	p.add_child(count)
+	var num: Label = null
+	if with_num:
+		num = _label(11, true, 1)
+		num.position = Vector2(6, 4)
+		p.add_child(num)
+	return {"panel": p, "icon": icon, "count": count, "num": num}
+
+
 func _setup_hud() -> void:
+	_fonts()
 	var cl := CanvasLayer.new()
 	add_child(cl)
-	info_label = Label.new()
-	info_label.position = Vector2(12, 8)
-	info_label.add_theme_font_size_override("font_size", 16)
-	info_label.add_theme_color_override("font_outline_color", Color(0, 0, 0))
-	info_label.add_theme_constant_override("outline_size", 4)
+	# coordenadas no canto superior esquerdo (#hud)
+	info_label = _label(13, false, 1)
+	info_label.position = Vector2(10, 8)
 	cl.add_child(info_label)
-	var cross := Label.new()
-	cross.text = "+"
-	cross.set_anchors_preset(Control.PRESET_FULL_RECT)
-	cross.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	cross.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	cross.add_theme_font_size_override("font_size", 22)
+	# mira: duas barras brancas com mistura "difference" (#cross)
+	var cross := Control.new()
+	cross.set_anchors_preset(Control.PRESET_CENTER)
+	cross.offset_left = -11
+	cross.offset_top = -11
+	cross.offset_right = 11
+	cross.offset_bottom = 11
 	cross.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	cl.add_child(cross)
-	msg_label = Label.new()
-	msg_label.anchor_left = 0.5
-	msg_label.anchor_right = 0.5
-	msg_label.offset_left = -400
-	msg_label.offset_right = 400
-	msg_label.offset_top = 90
-	msg_label.offset_bottom = 130
+	var diff := ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = SHADER_DIFF
+	diff.shader = sh
+	var bar_v := ColorRect.new()
+	bar_v.position = Vector2(10, 2)
+	bar_v.size = Vector2(2, 18)
+	bar_v.color = Color(1, 1, 1)
+	bar_v.material = diff
+	bar_v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cross.add_child(bar_v)
+	var bar_h := ColorRect.new()
+	bar_h.position = Vector2(2, 10)
+	bar_h.size = Vector2(18, 2)
+	bar_h.color = Color(1, 1, 1)
+	bar_h.material = diff
+	bar_h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cross.add_child(bar_h)
+	# nome do bloco / avisos (#blockname): centralizado, 84 px acima da base
+	msg_label = _label(16, true, 2)
+	msg_label.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	msg_label.offset_top = -110
+	msg_label.offset_bottom = -84
 	msg_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	msg_label.add_theme_font_size_override("font_size", 20)
-	msg_label.add_theme_color_override("font_outline_color", Color(0, 0, 0))
-	msg_label.add_theme_constant_override("outline_size", 5)
+	msg_label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 	cl.add_child(msg_label)
-	var hb := HBoxContainer.new()
-	hb.anchor_left = 0.5
-	hb.anchor_right = 0.5
-	hb.anchor_top = 1.0
-	hb.anchor_bottom = 1.0
-	hb.offset_left = -330
-	hb.offset_right = 330
-	hb.offset_top = -74
-	hb.offset_bottom = -12
-	hb.alignment = BoxContainer.ALIGNMENT_CENTER
-	hb.add_theme_constant_override("separation", 5)
+	# barra de itens (#hotbar): painel escuro, borda #222, 10 slots de 52 px com 4 px de espaco
+	var hb := PanelContainer.new()
+	hb.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	hb.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	hb.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	hb.offset_bottom = -14
+	var hb_style := _slot_style(Color(0, 0, 0, 0.45), Color(0.133, 0.133, 0.133), 3)
+	hb_style.set_corner_radius_all(4)
+	hb_style.set_content_margin_all(4)
+	hb.add_theme_stylebox_override("panel", hb_style)
 	cl.add_child(hb)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+	hb.add_child(row)
+	hot_slots = []
 	for i in range(10):
-		var p := PanelContainer.new()
-		p.custom_minimum_size = Vector2(56, 56)
-		var st := StyleBoxFlat.new()
-		st.set_corner_radius_all(4)
-		p.add_theme_stylebox_override("panel", st)
-		var lab := Label.new()
-		lab.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		lab.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-		lab.add_theme_font_size_override("font_size", 13)
-		lab.add_theme_color_override("font_outline_color", Color(0, 0, 0))
-		lab.add_theme_constant_override("outline_size", 3)
-		p.add_child(lab)
-		hb.add_child(p)
-		slot_styles.append(st)
-		slot_counts.append(lab)
+		var sl: Dictionary = _make_slot(3, true)
+		row.add_child(sl["panel"])
+		(sl["num"] as Label).text = str(i + 1)
+		hot_slots.append(sl)
+	_setup_inventory(cl)
+
+
+## Inventario (tecla E): fundo escuro, caixa #1c2236 e grade de 8 colunas, como o #inv do site.
+func _setup_inventory(cl: CanvasLayer) -> void:
+	inv_root = Control.new()
+	inv_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	inv_root.mouse_filter = Control.MOUSE_FILTER_STOP
+	inv_root.visible = false
+	cl.add_child(inv_root)
+	var shade := ColorRect.new()
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	shade.color = Color(8.0 / 255.0, 12.0 / 255.0, 28.0 / 255.0, 0.62)
+	shade.mouse_filter = Control.MOUSE_FILTER_STOP
+	inv_root.add_child(shade)
+	var box := PanelContainer.new()
+	box.set_anchors_preset(Control.PRESET_CENTER)
+	box.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	box.grow_vertical = Control.GROW_DIRECTION_BOTH
+	var box_style := _slot_style(Color(0x1c / 255.0, 0x22 / 255.0, 0x36 / 255.0), Color(0x3a / 255.0, 0x42 / 255.0, 0x62 / 255.0), 3)
+	box_style.set_corner_radius_all(6)
+	box_style.content_margin_left = 18
+	box_style.content_margin_right = 18
+	box_style.content_margin_top = 16
+	box_style.content_margin_bottom = 16
+	box.add_theme_stylebox_override("panel", box_style)
+	inv_root.add_child(box)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	box.add_child(v)
+	var title := _label(16, true, 0)
+	title.text = "Inventário"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(title)
+	inv_hint = _label(12, false, 0)
+	inv_hint.modulate = Color(1, 1, 1, 0.85)
+	inv_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	inv_hint.custom_minimum_size = Vector2(460, 0)
+	inv_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(inv_hint)
+	inv_grid = GridContainer.new()
+	inv_grid.columns = 8
+	inv_grid.add_theme_constant_override("h_separation", 4)
+	inv_grid.add_theme_constant_override("v_separation", 4)
+	inv_grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	v.add_child(inv_grid)
+	var close := Button.new()
+	close.text = "Fechar (E)"
+	close.add_theme_font_override("font", mono_bold)
+	close.add_theme_font_size_override("font_size", 15)
+	close.add_theme_color_override("font_color", Color(1, 1, 1))
+	close.add_theme_stylebox_override("normal", _btn_style(Color(0x4a / 255.0, 0x53 / 255.0, 0x70 / 255.0)))
+	close.add_theme_stylebox_override("hover", _btn_style(Color(0x65 / 255.0, 0x73 / 255.0, 0xa0 / 255.0)))
+	close.add_theme_stylebox_override("pressed", _btn_style(Color(0x4a / 255.0, 0x53 / 255.0, 0x70 / 255.0)))
+	close.pressed.connect(func() -> void: _close_inv(true))
+	v.add_child(close)
+
+
+func _btn_style(bg: Color) -> StyleBoxFlat:
+	var st := _slot_style(bg, Color(0, 0, 0), 3)
+	st.border_width_bottom = 5
+	st.set_content_margin_all(9)
+	st.content_margin_left = 16
+	st.content_margin_right = 16
+	return st
 
 
 func _refresh_hotbar() -> void:
 	for i in range(10):
 		var id: int = hot[i]
-		var st: StyleBoxFlat = slot_styles[i]
-		var col: Color = Blk.color_of(id, 0)
-		st.bg_color = Color(col.r, col.g, col.b, 0.92)
-		var sel: bool = i == selected
-		st.border_color = Color(1, 1, 1) if sel else Color(0.12, 0.12, 0.14)
-		st.set_border_width_all(3 if sel else 1)
 		var n: int = int(inv.get(id, 0))
-		var lab: Label = slot_counts[i]
-		lab.text = str(n)
-		lab.modulate = Color(1, 1, 1) if n > 0 else Color(0.55, 0.55, 0.55)
+		var sl: Dictionary = hot_slots[i]
+		var sel: bool = i == selected
+		var p: Panel = sl["panel"]
+		if sel:
+			p.add_theme_stylebox_override("panel", _slot_style(Color(1, 1, 1, 0.3), Color(1, 1, 1), 3))
+		else:
+			p.add_theme_stylebox_override("panel", _slot_style(Color(1, 1, 1, 0.12), Color(0.333, 0.333, 0.333), 3))
+		var icon: TextureRect = sl["icon"]
+		icon.texture = Atlas.icon(id)
+		icon.modulate = Color(1, 1, 1, 1.0 if n > 0 else 0.35)
+		(sl["count"] as Label).text = str(n)
 
 
 func _say(text: String, secs: float) -> void:
@@ -214,17 +362,70 @@ func _update_hud(dt: float) -> void:
 		sea_name = ""
 		if cdist < 40.0 and cdist > -40.0:
 			sea_name = SEA_NAMES[Gen.sea_bio_at(player.x, player.z)]
-	var mode: String = ""
-	if player.fly:
-		mode = " · Voando"
-	elif player.in_water:
-		mode = " · Nadando"
-	var local: String = bio_name + ((" · " + sea_name) if sea_name != "" else "")
-	info_label.text = "X %d  Y %d  Z %d · %s%s · %d FPS" % [floori(player.x), floori(player.y), floori(player.z), local, mode, Engine.get_frames_per_second()]
+		var mode: String = ""
+		if player.fly:
+			mode = " · Voando"
+		elif player.in_water:
+			mode = " · Nadando"
+		var local: String = bio_name + ((" · " + sea_name) if sea_name != "" else "")
+		info_label.text = "X %d  Y %d  Z %d\n%s\n%d FPS%s" % [floori(player.x), floori(player.y), floori(player.z), local, Engine.get_frames_per_second(), mode]
+		_refresh_hotbar()
 	if msg_t > 0.0:
 		msg_t -= dt
 		if msg_t <= 0.0:
 			msg_label.text = ""
+
+
+# ---------------------------------------------------------------- inventario (E)
+func _refresh_inv_grid() -> void:
+	for c in inv_grid.get_children():
+		inv_grid.remove_child(c)
+		c.queue_free()
+	inv_hint.text = "Clique num item para colocá-lo no slot %d. Quebrar blocos enche o inventário; colocar gasta." % [selected + 1]
+	var ids: Array = []
+	for id in HOT_DEFAULT:
+		ids.append(id)
+	for k in inv:
+		if int(inv[k]) > 0 and not ids.has(int(k)):
+			ids.append(int(k))
+	for id in ids:
+		var n: int = int(inv.get(id, 0))
+		var s: Dictionary = _make_slot(2, false)
+		var p: Panel = s["panel"]
+		var base_bg := Color(1, 1, 1, 0.1)
+		var base_border := Color(0.333, 0.333, 0.333)
+		p.add_theme_stylebox_override("panel", _slot_style(base_bg, base_border, 2))
+		p.tooltip_text = Blk.name_of(id) + (" · %d" % n if n > 0 else " · esgotado")
+		var icon: TextureRect = s["icon"]
+		icon.texture = Atlas.icon(id)
+		icon.modulate = Color(1, 1, 1, 1.0 if n > 0 else 0.3)
+		(s["count"] as Label).text = str(n)
+		p.mouse_entered.connect(func() -> void: p.add_theme_stylebox_override("panel", _slot_style(Color(1, 1, 1, 0.22), Color(1, 1, 1), 2)))
+		p.mouse_exited.connect(func() -> void: p.add_theme_stylebox_override("panel", _slot_style(base_bg, base_border, 2)))
+		p.gui_input.connect(func(ev: InputEvent) -> void:
+			if ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+				hot[selected] = id
+				_refresh_hotbar()
+				_refresh_inv_grid())
+		inv_grid.add_child(p)
+
+
+func _open_inv() -> void:
+	inv_open = true
+	mouse_l = false
+	mouse_r = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_refresh_inv_grid()
+	inv_root.visible = true
+
+
+func _close_inv(relock: bool) -> void:
+	if not inv_open:
+		return
+	inv_open = false
+	inv_root.visible = false
+	if relock:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_refresh_hotbar()
 
 
@@ -279,6 +480,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
+		if inv_open:
+			return
 		if mb.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 			return
@@ -304,8 +507,16 @@ func _unhandled_input(event: InputEvent) -> void:
 		if not ke.pressed or ke.echo:
 			return
 		var k: int = ke.physical_keycode
+		if inv_open:
+			if k == KEY_E:
+				_close_inv(true)
+			elif k == KEY_ESCAPE:
+				_close_inv(false)
+			return
 		if k == KEY_ESCAPE:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		elif k == KEY_E:
+			_open_inv()
 		elif k == KEY_F:
 			player.fly = not player.fly
 			player.vy = 0.0
@@ -321,12 +532,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			_select(9)
 
 
-func _look_dummy() -> void:
-	pass
-
-
 func _select(i: int) -> void:
 	selected = clampi(i, 0, 9)
+	_refresh_hotbar()
 
 
 func _add_item(id: int, n: int) -> void:
@@ -342,6 +550,7 @@ func _break() -> void:
 	var id: int = target["id"]
 	world.set_block(target["x"], y, target["z"], Blk.AIR)
 	_add_item(id, 1)
+	_refresh_hotbar()
 
 
 func _place() -> void:
@@ -362,6 +571,7 @@ func _place() -> void:
 		return
 	inv[id] = int(inv[id]) - 1
 	world.set_block(x, y, z, id)
+	_refresh_hotbar()
 
 
 func _pick() -> void:
@@ -373,6 +583,7 @@ func _pick() -> void:
 		selected = i
 	else:
 		hot[selected] = id
+	_refresh_hotbar()
 
 
 # ---------------------------------------------------------------- salvamento
@@ -391,7 +602,7 @@ func _read_save() -> Dictionary:
 
 func _load_inventory(sd: Dictionary) -> void:
 	inv = {}
-	if sd.has("inv") and sd["inv"] is Dictionary:
+	if sd.has("inv") and sd["inv"] is Dictionary and not sd["inv"].is_empty():
 		for k in sd["inv"]:
 			inv[int(k)] = int(sd["inv"][k])
 	else:

@@ -14,16 +14,25 @@ var edits_dirty: bool = false
 
 
 func _ready() -> void:
+	# texturas do atlas em pixel art, com vizinho mais proximo (igual ao NearestFilter do site)
+	var atlas_tex: Texture2D = Atlas.get_texture()
 	mat_opaque = StandardMaterial3D.new()
 	mat_opaque.vertex_color_use_as_albedo = true
+	mat_opaque.albedo_texture = atlas_tex
+	mat_opaque.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	mat_opaque.roughness = 0.95
 	mat_glass = StandardMaterial3D.new()
 	mat_glass.vertex_color_use_as_albedo = true
+	mat_glass.albedo_texture = atlas_tex
+	mat_glass.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	mat_glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat_glass.albedo_color = Color(1, 1, 1, 0.45)
 	mat_glass.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mat_algae = StandardMaterial3D.new()
 	mat_algae.vertex_color_use_as_albedo = true
+	mat_algae.albedo_texture = atlas_tex
+	mat_algae.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	mat_algae.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	mat_algae.alpha_scissor_threshold = 0.5
 	mat_algae.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mat_water = ShaderMaterial.new()
 	mat_water.shader = load("res://shaders/water.gdshader")
@@ -172,8 +181,10 @@ func _add_part(root: Node3D, buf, mat: Material) -> void:
 	arrs[Mesh.ARRAY_VERTEX] = buf.p
 	arrs[Mesh.ARRAY_NORMAL] = buf.n
 	arrs[Mesh.ARRAY_COLOR] = buf.c
-	if buf.u.size() > 0 and buf.u.size() == buf.p.size():
-		arrs[Mesh.ARRAY_TEX_UV2] = buf.u
+	if buf.uv.size() == buf.p.size():
+		arrs[Mesh.ARRAY_TEX_UV] = buf.uv
+	if buf.wv.size() == buf.p.size():
+		arrs[Mesh.ARRAY_TEX_UV2] = buf.wv
 	arrs[Mesh.ARRAY_INDEX] = buf.idx
 	var am := ArrayMesh.new()
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrs)
