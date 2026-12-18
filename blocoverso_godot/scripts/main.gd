@@ -55,6 +55,7 @@ var under: bool = false
 var was_in_water: bool = false
 var sea_sound: SeaSound
 var fish: Fishes
+var bichos: Bichos = null
 var last_splash_ms: int = -10000
 var menu: Menu
 var hud_layer: CanvasLayer
@@ -184,6 +185,8 @@ func _start_world(entry: Dictionary) -> void:
 	world.build_now(player.x, player.z, 2)
 	fish = Fishes.new(world)
 	add_child(fish)
+	bichos = Bichos.new(world)
+	add_child(bichos)
 	steve = SteveScript.new()
 	add_child(steve)
 	steve.visible = terceira
@@ -209,6 +212,9 @@ func _leave_world() -> void:
 	if fish != null:
 		fish.queue_free()
 		fish = null
+	if bichos != null:
+		bichos.queue_free()
+		bichos = null
 	if steve != null:
 		steve.queue_free()
 		steve = null
@@ -725,6 +731,8 @@ func _process(delta: float) -> void:
 				_respawn()
 	_water_fx(prev_vy)
 	fish.update(dt, player.x, player.y, player.z)
+	if bichos != null:
+		bichos.update(dt, player.x, player.y, player.z)
 	world.update(player.x, player.z, RD, 2, 2)
 	var olho := Vector3(player.x, player.y + Player.EYE, player.z)
 	camera.rotation = Vector3(player.pitch, player.yaw, player.roll)
