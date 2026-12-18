@@ -4,7 +4,7 @@
 // ---------------------------------------------------------------- constantes
 const CS = 16, CH = 64, SEA = 22;
 const AIR = 0, GRASS = 1, DIRT = 2, STONE = 3, SAND = 4, LOG = 5, LEAVES = 6,
-      PLANKS = 7, WATER = 8, BRICK = 9, SNOW = 10, GLASS = 11;
+      PLANKS = 7, WATER = 8, BRICK = 9, SNOW = 10, GLASS = 11, LAVA = 12, SANDW = 13;
 
 // tiles do atlas: 0 grama-topo 1 grama-lado 2 terra 3 pedra 4 areia 5 tronco-lado
 // 6 tronco-topo 7 folhas 8 tabuas 9 agua 10 tijolo 11 neve-topo 12 neve-lado 13 vidro
@@ -21,13 +21,15 @@ const BLOCKS = {
   [BRICK]:  { name: 'Tijolo',  tiles: [10, 10, 10] },
   [SNOW]:   { name: 'Neve',    tiles: [11, 2, 12] },
   [GLASS]:  { name: 'Vidro',   tiles: [13, 13, 13] },
+  [LAVA]:   { name: 'Lava',    tiles: [14, 14, 14] },
+  [SANDW]:  { name: 'Areia molhada', tiles: [15, 15, 15] },
 };
 const HOTBAR = [GRASS, DIRT, STONE, SAND, LOG, PLANKS, BRICK, GLASS, LEAVES];
 const isOpaque = id => id !== AIR && id !== WATER && id !== GLASS;
-const isSolid = id => id !== AIR && id !== WATER;
+const isSolid = id => id !== AIR && id !== WATER && id !== LAVA;
 
 // ---------------------------------------------------------------- estado salvo
-const SAVE_KEY = 'blocoverso-v1';
+const SAVE_KEY = 'blocoverso-v2';
 let save = null;
 try { save = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); } catch (e) { save = null; }
 let SEED = (save && save.seed) || (Math.random() * 1e9 | 0);
@@ -55,17 +57,41 @@ function fbm(x, y, oct) {
   }
   return s / norm;
 }
+function hash3(x, y, z) { return hash2(Math.imul(x, 73856093) ^ Math.imul(z, 19349663), y + 1013); }
+function n3(x, y, z) {
+  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+  let fx = x - xi, fy = y - yi, fz = z - zi;
+  fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy); fz = fz * fz * (3 - 2 * fz);
+  const l = (a, b, t) => a + (b - a) * t;
+  return l(
+    l(l(hash3(xi, yi, zi), hash3(xi + 1, yi, zi), fx), l(hash3(xi, yi + 1, zi), hash3(xi + 1, yi + 1, zi), fx), fy),
+    l(l(hash3(xi, yi, zi + 1), hash3(xi + 1, yi, zi + 1), fx), l(hash3(xi, yi + 1, zi + 1), hash3(xi + 1, yi + 1, zi + 1), fx), fy), fz);
+}
+// cavernas: tuneis sinuosos (duas superficies de ruido que se cruzam) + salas grandes no fundo
+function isCave(x, y, z) {
+  const a = n3(x * 0.04, y * 0.065, z * 0.04) - 0.5;
+  const b = n3(x * 0.04 + 57.3, y * 0.065 + 31.7, z * 0.04 + 91.1) - 0.5;
+  if (a * a + b * b < 0.0045) return true;
+  return y < 30 && n3(x * 0.028 + 200, y * 0.05, z * 0.028 + 200) > 0.7;
+}
+const LAVA_Y = 7;
 function heightAt(x, z) {
   const c = fbm(x / 150, z / 150, 3);
   let h = 28 + c * 16;
   h += fbm(x / 45 + 100, z / 45 + 100, 4) * 7;
   const m = Math.max(0, fbm(x / 90 + 500, z / 90 + 500, 3) - 0.12);
   h += m * 62;
+  // praias suaves: achata as alturas perto do nivel do mar (faixas largas de areia)
+  const d = h - (SEA + 0.5);
+  if (d > -4 && d < 5) h = SEA + 0.5 + d * 0.4;
+  else if (d >= 5) h = SEA + 0.5 + 2 + (d - 5);
+  else h = SEA + 0.5 - 1.6 + (d + 4);
   return Math.max(3, Math.min(CH - 4, Math.floor(h)));
 }
 function treeAt(x, z) { return hash2(x * 7 + 13, z * 7 + 91) < 0.0085; }
+function palmAt(x, z) { return hash2(x * 11 + 5, z * 13 + 71) < 0.014; }
 function surfaceBlock(h) {
-  if (h <= SEA + 1) return SAND;
+  if (h <= SEA + 3) return SAND;
   if (h >= 50) return SNOW;
   if (h >= 40) return STONE;
   return GRASS;
@@ -129,8 +155,10 @@ const sh = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
     return ((x + row * 5) % 16 === 0) ? sh(c, 0.7) : c;
   });
   paint(9, (x, y, r) => {
-    const s = Math.sin(x * 0.9 + y * 0.5) * 0.5 + Math.cos(y * 1.1 - x * 0.3) * 0.5;
-    return [48 + s * 12, 112 + s * 16, 205 + s * 14, 175];
+    const T = Math.PI * 2 / 16;
+    const s = Math.sin((2 * x + y) * T) * 0.5 + Math.cos((3 * y - x) * T) * 0.5;
+    if (r() < 0.035) return [175, 228, 255, 205];
+    return [38 + s * 14, 122 + s * 18, 202 + s * 16, 188];
   });
   paint(10, (x, y, r) => {
     const row = y >> 2, off = (row % 2) * 4;
@@ -141,6 +169,13 @@ const sh = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
   paint(12, (x, y, r) => {
     const edge = 4 + (hash2(x * 3 + 4, 12) < 0.5 ? 1 : 0);
     return y < edge ? jit([241, 246, 251], r, 6) : dirt(x, y, r);
+  });
+  paint(15, (x, y, r) => { const c = jit([178, 160, 112], r, 8); return r() < 0.07 ? sh(c, 0.8) : c; });
+  paint(14, (x, y, r) => {
+    const b = Math.sin(x * 1.3 + y * 0.7) + Math.cos(y * 1.5 - x * 0.9) + Math.sin((x + y) * 0.8);
+    if (b > 1.5) return jit([120, 32, 10], r, 10);
+    if (b < -1.2) return jit([255, 214, 70], r, 14);
+    return jit([238, 108, 22], r, 22);
   });
   paint(13, (x, y, r) => {
     const e = x === 0 || y === 0 || x === 15 || y === 15;
@@ -177,6 +212,31 @@ scene.background = new THREE.Color(0x87c5ff);
 
 const matOpaque = new THREE.MeshLambertMaterial({ map: atlasTex, vertexColors: true });
 const matTrans = new THREE.MeshLambertMaterial({ map: atlasTex, vertexColors: true, transparent: true, depthWrite: false });
+const waterU = { uTime: { value: 0 }, uT: { value: new THREE.Vector4((9 % ACOLS) / ACOLS, 1 - (Math.floor(9 / ACOLS) + 1) / AROWS, 1 / ACOLS, 1 / AROWS) } };
+const matWater = new THREE.MeshLambertMaterial({ map: atlasTex, vertexColors: true, transparent: true, opacity: 0.84, depthWrite: false });
+matWater.onBeforeCompile = sh => {
+  sh.uniforms.uTime = waterU.uTime; sh.uniforms.uT = waterU.uT;
+  sh.vertexShader = 'uniform float uTime;\nattribute float foam;\nvarying float vFoam;\n' + sh.vertexShader.replace('#include <begin_vertex>', `
+    vec3 transformed = vec3(position);
+    vFoam = foam;
+    if (normal.y > 0.5) {
+      transformed.y += 0.035 * sin(position.x * 1.7 + uTime * 1.6) + 0.03 * sin(position.z * 1.3 + uTime * 1.2) + 0.02 * sin((position.x + position.z) * 3.1 + uTime * 2.3);
+    }`);
+  sh.fragmentShader = 'uniform float uTime;\nuniform vec4 uT;\nvarying float vFoam;\n' + sh.fragmentShader
+    .replace('#include <map_fragment>', `
+    vec2 loc = (vUv - uT.xy) / uT.zw;
+    vec2 q = fract(loc + vec2(uTime * 0.035, uTime * 0.022) + 0.035 * vec2(sin(loc.y * 6.2832 + uTime * 0.9), cos(loc.x * 6.2832 + uTime * 0.7)));
+    vec2 uv2 = uT.xy + clamp(q, 0.004, 0.996) * uT.zw;
+    vec4 texelColor = texture2D(map, uv2);
+    vec2 gq = floor(q * 16.0) + floor(uTime * 1.3);
+    float sp = step(0.965, fract(sin(dot(gq, vec2(12.9898, 78.233))) * 43758.5453));
+    texelColor.rgb += sp * 0.28;
+    diffuseColor *= texelColor;`)
+    .replace('#include <color_fragment>', `#include <color_fragment>
+    float fo = clamp(vFoam, 0.0, 1.0) * (0.7 + 0.3 * sin(uTime * 1.8 + vUv.x * 40.0));
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.96, 0.99, 1.0), fo);
+    diffuseColor.a = mix(diffuseColor.a, 0.92, fo);`);
+};
 
 // ceu: sol, lua, estrelas
 const sky = new THREE.Group(); scene.add(sky);
@@ -186,6 +246,28 @@ function skyPlane(color, size) {
   m.renderOrder = -10; sky.add(m); return m;
 }
 const sunMesh = skyPlane(0xfff1a8, 46), moonMesh = skyPlane(0xdfe6ff, 30);
+function moonSpriteTex() {
+  const c = document.createElement('canvas'); c.width = c.height = 32;
+  const g = c.getContext('2d'), img = g.createImageData(32, 32);
+  const craters = [[10, 11, 4], [21, 9, 3], [18, 21, 5], [8, 22, 3], [24, 17, 2.2], [14, 5, 2]];
+  for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) {
+    const dx = x - 15.5, dy = y - 15.5, d = Math.hypot(dx, dy);
+    const o = (y * 32 + x) * 4;
+    if (d > 15) { img.data[o + 3] = 0; continue; }
+    let v = 222 + (hash2(x * 5 + 1, y * 7 + 3) - 0.5) * 16 - d * 0.9;
+    for (const [cx, cy, cr] of craters) {
+      const e = Math.hypot(x - cx, y - cy) / cr;
+      if (e < 1) v -= 34 * (1 - e * e * 0.6); else if (e < 1.25) v += 10;
+    }
+    img.data[o] = v; img.data[o + 1] = v + 2; img.data[o + 2] = v + 10; img.data[o + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; t.generateMipmaps = false;
+  return t;
+}
+moonMesh.material = new THREE.MeshBasicMaterial({ map: moonSpriteTex(), transparent: true, fog: false, depthWrite: false });
+const MOON_DIR = new THREE.Vector3(0.55, 0.42, -0.72).normalize();
 const starGeo = new THREE.BufferGeometry();
 {
   const p = new Float32Array(500 * 3);
@@ -218,10 +300,11 @@ function genChunk(cx, cz) {
     const top = surfaceBlock(h);
     for (let y = 0; y <= h; y++) {
       let id = STONE;
-      if (y === h) id = top;
+      if (y === h) id = (top === SAND && h <= SEA + 1) ? SANDW : top;
       else if (y >= h - 3) id = (top === SAND) ? SAND : (top === GRASS ? DIRT : (top === SNOW ? STONE : STONE));
       data[cidx(x, y, z)] = id;
     }
+    for (let y = 3; y <= h - 3; y++) if (isCave(bx + x, y, bz + z)) data[cidx(x, y, z)] = y <= LAVA_Y ? LAVA : AIR;
     for (let y = h + 1; y <= SEA; y++) data[cidx(x, y, z)] = WATER;
     maxY = Math.max(maxY, h, h < SEA ? SEA : 0);
   }
@@ -247,10 +330,30 @@ function genChunk(cx, cz) {
       }
     }
   }
+  // palmeiras nas praias (copa se estende ate 4 blocos, entao olha uma margem maior)
+  for (let tz = bz - 6; tz < bz + CS + 6; tz++) for (let tx = bx - 6; tx < bx + CS + 6; tx++) {
+    if (!palmAt(tx, tz)) continue;
+    const gh = heightAt(tx, tz);
+    if (gh < SEA + 2 || gh > SEA + 3) continue;
+    const set = (x, y, z, id, force) => {
+      const lx = x - bx, lz = z - bz;
+      if (lx < 0 || lx >= CS || lz < 0 || lz >= CS || y >= CH) return;
+      const i = cidx(lx, y, lz);
+      if (force || data[i] === AIR) { data[i] = id; if (y > maxY) maxY = y; }
+    };
+    const hh = 5 + Math.floor(hash2(tx + 3, tz) * 3);
+    const lean = Math.floor(hash2(tx, tz + 9) * 4), ldx = [1, -1, 0, 0][lean], ldz = [0, 0, 1, -1][lean];
+    let px = tx, pz = tz, py = gh;
+    for (let i = 1; i <= hh; i++) { py = gh + i; if (i > 2 && i % 2 === 1) { px += ldx; pz += ldz; } set(px, py, pz, LOG, true); }
+    set(px, py + 1, pz, LEAVES, false);
+    const yoff = [1, 1, 0, -1];
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (let k = 1; k <= 4; k++) set(px + dx * k, py + yoff[k - 1], pz + dz * k, LEAVES, false);
+    for (const [dx, dz] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) { set(px + dx, py, pz + dz, LEAVES, false); set(px + dx * 2, py - 1, pz + dz * 2, LEAVES, false); }
+  }
   // edicoes do jogador
   const e = edits[key(cx, cz)];
   if (e) for (const k in e) { const i = +k; data[i] = e[k]; const y = Math.floor(i / (CS * CS)); if (e[k] && y > maxY) maxY = y; }
-  const ch = { cx, cz, data, maxY, mesh: null, tmesh: null, meshed: false };
+  const ch = { cx, cz, data, maxY, mesh: null, tmesh: null, wmesh: null, meshed: false };
   chunks.set(key(cx, cz), ch);
   return ch;
 }
@@ -292,9 +395,9 @@ for (const f of FACES) {
 }
 const AOB = [0.5, 0.66, 0.83, 1.0];
 
-function newBuf() { return { p: [], n: [], u: [], c: [], i: [] }; }
+function newBuf() { return { p: [], n: [], u: [], c: [], i: [], f: [] }; }
 function buildMesh(ch) {
-  const O = newBuf(), T = newBuf();
+  const O = newBuf(), T = newBuf(), W = newBuf();
   const { data, cx, cz } = ch;
   const bx = cx * CS, bz = cz * CS;
   const get = (x, y, z) => {
@@ -302,11 +405,17 @@ function buildMesh(ch) {
     return getBlock(bx + x, y, bz + z);
   };
   const top = Math.min(CH - 1, ch.maxY + 1);
+  // altura da cobertura de cada coluna: o que fica abaixo dela recebe menos luz do ceu
+  const colTop = new Int16Array(CS * CS);
+  for (let z = 0; z < CS; z++) for (let x = 0; x < CS; x++) {
+    let yy = top; while (yy > 0 && !isOpaque(data[cidx(x, yy, z)])) yy--;
+    colTop[z * CS + x] = yy + 1;
+  }
   for (let y = 0; y <= top; y++) for (let z = 0; z < CS; z++) for (let x = 0; x < CS; x++) {
     const id = data[cidx(x, y, z)];
     if (!id) continue;
     const opaque = isOpaque(id);
-    const B = opaque ? O : T;
+    const B = opaque ? O : (id === WATER ? W : T);
     const tiles = BLOCKS[id].tiles;
     for (const f of FACES) {
       const nid = get(x + f.n[0], y + f.n[1], z + f.n[2]);
@@ -318,6 +427,21 @@ function buildMesh(ch) {
       const eps = 0.0008;
       const base = B.p.length / 3;
       const aoArr = [0, 0, 0, 0];
+      let sky = 1, glow = 0;
+      if (opaque && id !== LAVA) {
+        const fy = y + f.n[1];
+        const fx = Math.max(0, Math.min(15, x + f.n[0])), fz = Math.max(0, Math.min(15, z + f.n[2]));
+        const ct = colTop[fz * CS + fx];
+        if (fy < ct) sky = Math.max(0.22, 1 - (ct - fy) * 0.16);
+        if (y <= 12) {
+          const ox = x + f.n[0], oy = y + f.n[1], oz = z + f.n[2];
+          for (let dy = -2; dy <= 2; dy++) for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
+            if (get(ox + dx, oy + dy, oz + dz) === LAVA) glow = Math.max(glow, 1 - Math.sqrt(dx * dx + dy * dy + dz * dz) / 3.2);
+          }
+        }
+      }
+      let wDepth = 0;
+      if (id === WATER) { let yy = y - 1; wDepth = 1; while (yy >= 0 && wDepth < 10 && get(x, yy, z) === WATER) { wDepth++; yy--; } }
       const lower = id === WATER && get(x, y + 1, z) !== WATER;
       for (let k = 0; k < 4; k++) {
         const v = f.c[k];
@@ -333,14 +457,29 @@ function buildMesh(ch) {
           ao = (s1 && s2) ? 0 : 3 - (s1 + s2 + cn);
         }
         aoArr[k] = ao;
-        const c = f.sh * AOB[ao];
-        B.c.push(c, c, c);
+        if (id === WATER) {
+          let foam = 0;
+          if (f.slot === 0) {
+            const o = f.ao[k];
+            const a1 = isOpaque(get(x + o[0][0], y, z + o[0][2])) ? 1 : 0;
+            const a2 = isOpaque(get(x + o[1][0], y, z + o[1][2])) ? 1 : 0;
+            const a3 = isOpaque(get(x + o[2][0], y, z + o[2][2])) ? 1 : 0;
+            foam = Math.min(1, (a1 + a2 + a3) * 0.65);
+          }
+          const dd = Math.min(1, wDepth / 8), sh2 = f.slot === 0 ? 1 : 0.82;
+          B.c.push((0.66 - 0.36 * dd) * sh2, (1.04 - 0.52 * dd) * sh2, (0.98 - 0.08 * dd) * sh2);
+          B.f.push(foam);
+        } else if (id === LAVA) B.c.push(1.3, 1.2, 1.1);
+        else {
+          const c = f.sh * AOB[ao];
+          B.c.push(c * sky + glow * 0.9, c * sky + glow * 0.38, c * sky + glow * 0.08);
+        }
       }
       if (aoArr[0] + aoArr[3] > aoArr[1] + aoArr[2]) B.i.push(base, base + 1, base + 3, base, base + 3, base + 2);
       else B.i.push(base, base + 1, base + 2, base + 2, base + 1, base + 3);
     }
   }
-  return [O, T];
+  return [O, T, W];
 }
 function toMesh(B, mat, order) {
   if (!B.i.length) return null;
@@ -349,6 +488,7 @@ function toMesh(B, mat, order) {
   g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(B.n), 3));
   g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(B.u), 2));
   g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(B.c), 3));
+  if (B.f.length) g.setAttribute('foam', new THREE.BufferAttribute(new Float32Array(B.f), 1));
   g.setIndex(new THREE.BufferAttribute(new Uint32Array(B.i), 1));
   g.computeBoundingSphere();
   const m = new THREE.Mesh(g, mat);
@@ -358,16 +498,20 @@ function toMesh(B, mat, order) {
 function remesh(ch) {
   if (ch.mesh) { scene.remove(ch.mesh); ch.mesh.geometry.dispose(); ch.mesh = null; }
   if (ch.tmesh) { scene.remove(ch.tmesh); ch.tmesh.geometry.dispose(); ch.tmesh = null; }
-  const [O, T] = buildMesh(ch);
+  if (ch.wmesh) { scene.remove(ch.wmesh); ch.wmesh.geometry.dispose(); ch.wmesh = null; }
+  const [O, T, W] = buildMesh(ch);
   ch.mesh = toMesh(O, matOpaque, 0);
   ch.tmesh = toMesh(T, matTrans, 1);
+  ch.wmesh = toMesh(W, matWater, 1);
   if (ch.mesh) scene.add(ch.mesh);
   if (ch.tmesh) scene.add(ch.tmesh);
+  if (ch.wmesh) scene.add(ch.wmesh);
   ch.meshed = true;
 }
 function disposeChunk(ch) {
   if (ch.mesh) { scene.remove(ch.mesh); ch.mesh.geometry.dispose(); }
   if (ch.tmesh) { scene.remove(ch.tmesh); ch.tmesh.geometry.dispose(); }
+  if (ch.wmesh) { scene.remove(ch.wmesh); ch.wmesh.geometry.dispose(); }
   chunks.delete(key(ch.cx, ch.cz));
 }
 function hasAllNeighbors(cx, cz) {
@@ -443,15 +587,42 @@ function treeNear(x, z, r) {
   for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) if (treeAt(x + dx, z + dz)) return true;
   return false;
 }
+function palmNear(x, z, r) {
+  for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) if (palmAt(x + dx, z + dz)) return true;
+  return false;
+}
+// procura uma praia de areia seca com o mar por perto; devolve tambem o rumo da agua (para olhar para ela)
+let spawnCache = null;
 function findSpawn() {
-  for (let r = 0; r < 200; r += 3) {
-    for (let a = 0; a < 12; a++) {
-      const x = Math.round(Math.cos(a * Math.PI / 6) * r) + 8, z = Math.round(Math.sin(a * Math.PI / 6) * r) + 8;
+  if (spawnCache && spawnCache.seed === SEED) return spawnCache.v;
+  let v = null;
+  for (let r = 0; r < 1600 && !v; r += 4) {
+    const steps = Math.max(1, Math.min(48, Math.floor(r / 2)));
+    for (let a = 0; a < steps && !v; a++) {
+      const ang = a * Math.PI * 2 / steps;
+      const x = Math.round(Math.cos(ang) * r) + 8, z = Math.round(Math.sin(ang) * r) + 8;
       const h = heightAt(x, z);
-      if (h > SEA + 1 && h < 38 && !treeNear(x, z, 4)) return [x, h, z];
+      if (h < SEA + 2 || h > SEA + 3 || palmNear(x, z, 3)) continue;
+      let best = null;
+      for (let k = 0; k < 16; k++) {
+        const aa = k * Math.PI / 8, cx = Math.cos(aa), cz = Math.sin(aa);
+        for (let dd = 3; dd <= 14; dd++) {
+          if (heightAt(Math.round(x + cx * dd), Math.round(z + cz * dd)) < SEA) { if (!best || dd < best.d) best = { d: dd, dx: cx, dz: cz }; break; }
+        }
+      }
+      if (best) v = [x, h, z, Math.atan2(-best.dx, -best.dz)];
     }
   }
-  return [8, Math.max(heightAt(8, 8), SEA), 8];
+  if (!v) {
+    for (let r = 0; r < 200 && !v; r += 3) for (let a = 0; a < 12 && !v; a++) {
+      const x = Math.round(Math.cos(a * Math.PI / 6) * r) + 8, z = Math.round(Math.sin(a * Math.PI / 6) * r) + 8;
+      const h = heightAt(x, z);
+      if (h > SEA + 1 && h < 38 && !treeNear(x, z, 4)) v = [x, h, z];
+    }
+  }
+  if (!v) v = [8, Math.max(heightAt(8, 8), SEA), 8];
+  spawnCache = { seed: SEED, v };
+  return v;
 }
 
 const keys = {};
@@ -495,11 +666,20 @@ function physics(dt) {
     p.vy = 0;
   } else { p.y = ny; p.onGround = false; }
   if (p.fly && p.onGround) p.fly = false;
+  if (getBlock(Math.floor(p.x), Math.floor(p.y + 0.2), Math.floor(p.z)) === LAVA ||
+      getBlock(Math.floor(p.x), Math.floor(p.y + 1.0), Math.floor(p.z)) === LAVA) burn();
   if (p.y < -20) respawn();
+}
+function burn() {
+  player.fly = false; respawn();
+  nameEl.textContent = 'Você caiu na lava! Voltou para a superfície.';
+  nameEl.style.opacity = 1; nameTimer = 2.6;
+  sfx('break');
 }
 function respawn() {
   const s = findSpawn();
   player.x = s[0] + 0.5; player.z = s[2] + 0.5; player.y = s[1] + 3; player.vx = player.vy = player.vz = 0;
+  if (s[3] !== undefined) { player.yaw = s[3]; player.pitch = -0.12; }
 }
 
 // ---------------------------------------------------------------- raycast de voxels
@@ -608,15 +788,16 @@ selectSlot(0);
 const overlay = document.getElementById('overlay');
 const loadingEl = document.getElementById('loading');
 let locked = false, fallback = false, playing = false;
-const active = () => playing && (locked || fallback);
+const active = () => playing && (locked || fallback) && !cs.on;
 
 function setPlaying(on) {
   playing = on;
+  if (!on) updateMenu();
   overlay.style.display = on ? 'none' : 'flex';
   if (!on) for (const k in keys) keys[k] = false;
 }
 function startPlay() {
-  fallback = false;
+  fallback = false; hasPlayed = true;
   setPlaying(true);
   sfx('place');
   try {
@@ -628,21 +809,24 @@ function startPlay() {
 document.getElementById('play').addEventListener('click', startPlay);
 document.addEventListener('pointerlockchange', () => {
   locked = document.pointerLockElement === canvas;
+  if (cs.on || cs.starting) return;
   if (locked) fallback = false;
   else if (playing && !fallback) setPlaying(false);
 });
 document.addEventListener('pointerlockerror', () => { fallback = true; });
-document.getElementById('dist').addEventListener('change', e => { RD = +e.target.value; buildOffsets(); lastPcx = 1e9; setFog(); });
 document.getElementById('newworld').addEventListener('click', () => {
   SEED = (Math.random() * 1e9 | 0); edits = {};
   for (const ch of Array.from(chunks.values())) disposeChunk(ch);
   clearMobs();
-  lastPcx = 1e9; respawn(); saveDirty = true; saveNow();
-  const s = findSpawn(); player.x = s[0] + 0.5; player.z = s[2] + 0.5; player.y = 80;
-  preload(2); respawn();
+  lastPcx = 1e9; saveDirty = true;
+  const s = findSpawn();
+  player.x = s[0] + 0.5; player.z = s[2] + 0.5; player.y = s[1] + 3; player.vx = player.vy = player.vz = 0;
+  player.fly = false; player.yaw = s[3] || 0; player.pitch = -0.12;
+  preload(2); saveNow(); updateMenu();
 });
 
 document.addEventListener('keydown', e => {
+  if (cs.on) { if (['Space', 'Enter', 'Escape'].includes(e.code)) { e.preventDefault(); skipCutscene(); } return; }
   if (e.code === 'Escape' && fallback && playing) { setPlaying(false); return; }
   if (!active()) return;
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault();
@@ -654,7 +838,7 @@ document.addEventListener('keydown', e => {
     lastSpace = now;
   }
   if (e.code === 'KeyF') { player.fly = !player.fly; player.vy = 0; }
-  if (e.code === 'KeyM') muted = !muted;
+  if (e.code === 'KeyM') { settings.sound = muted; applySettings(true); }
   if (e.code.startsWith('Digit')) { const n = +e.code.slice(5); if (n >= 1 && n <= 9) selectSlot(n - 1); }
 });
 document.addEventListener('keyup', e => { keys[e.code] = false; });
@@ -662,7 +846,42 @@ window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; }
 document.addEventListener('wheel', e => { if (active()) selectSlot(selected + (e.deltaY > 0 ? 1 : -1)); }, { passive: true });
 document.addEventListener('contextmenu', e => e.preventDefault());
 
-const LOOK = 0.0022;
+let LOOK = 0.0022;
+// ---- opcoes e menu
+const SET_KEY = 'blocoverso-settings';
+const settings = Object.assign({ rd: 6, fov: 72, sens: 1, sound: true }, (() => { try { return JSON.parse(localStorage.getItem(SET_KEY) || '{}'); } catch (e) { return {}; } })());
+const byId = id => document.getElementById(id);
+function applySettings(store) {
+  RD = settings.rd; buildOffsets(); lastPcx = 1e9; setFog();
+  camera.fov = settings.fov; camera.updateProjectionMatrix();
+  LOOK = 0.0022 * settings.sens; muted = !settings.sound;
+  byId('dist').value = String(settings.rd);
+  byId('fov').value = settings.fov; byId('fovv').textContent = settings.fov + '°';
+  byId('sens').value = settings.sens; byId('sensv').textContent = Number(settings.sens).toFixed(1) + '×';
+  byId('sound').checked = settings.sound;
+  if (store) { try { localStorage.setItem(SET_KEY, JSON.stringify(settings)); } catch (e) { /* sem armazenamento */ } }
+}
+byId('dist').addEventListener('change', e => { settings.rd = +e.target.value; applySettings(true); });
+byId('fov').addEventListener('input', e => { settings.fov = +e.target.value; applySettings(true); });
+byId('sens').addEventListener('input', e => { settings.sens = +e.target.value; applySettings(true); });
+byId('sound').addEventListener('change', e => { settings.sound = e.target.checked; applySettings(true); });
+const TIPS = [
+  'Voe bem alto por um minuto… a Lua guarda uma surpresa.',
+  'Cavernas profundas escondem lagos de lava. Cuidado onde pisa!',
+  'Palmeiras crescem nas praias e peixinhos nadam no mar.',
+  'O clique do meio copia o bloco que você está mirando.',
+  'Coloque um bloco sobre a lava para esfriá-la.',
+  'Segure o clique para quebrar ou construir sem parar.',
+  'Os Sombrinhos só vivem no escuro das cavernas.',
+];
+let hasPlayed = !!save;
+function updateMenu() {
+  let n = 0; for (const k in edits) n += Object.keys(edits[k]).length;
+  byId('worldinfo').textContent = 'Mundo #' + (SEED % 100000) + ' · ' + n + (n === 1 ? ' bloco alterado' : ' blocos alterados');
+  byId('play').textContent = hasPlayed ? '▶ Continuar' : '▶ Jogar';
+  byId('menutitle').textContent = hasPlayed ? 'Pausado' : 'Bem-vindo';
+  byId('tip').textContent = 'Dica: ' + TIPS[Math.floor(Math.random() * TIPS.length)];
+}
 function look(dx, dy) {
   player.yaw -= dx * LOOK;
   player.pitch = Math.max(-1.55, Math.min(1.55, player.pitch - dy * LOOK));
@@ -711,7 +930,7 @@ function doPlace() {
   if (!target) return;
   const x = target.x + target.nx, y = target.y + target.ny, z = target.z + target.nz;
   const cur = getBlock(x, y, z);
-  if (cur !== AIR && cur !== WATER) return;
+  if (cur !== AIR && cur !== WATER && cur !== LAVA) return;
   const p = player;
   // nao colocar dentro do proprio corpo
   if (x + 1 > p.x - PW && x < p.x + PW && z + 1 > p.z - PW && z < p.z + PW && y + 1 > p.y && y < p.y + PH) return;
@@ -726,8 +945,11 @@ function doPick() {
 
 // ---------------------------------------------------------------- ciclo dia/noite
 const DAY_LEN = 300;
-let timeOfDay = (save && save.t != null) ? save.t : 0.12; // 0..1 ; 0.25 = meio-dia
-const cDay = new THREE.Color(0x87c5ff), cNight = new THREE.Color(0x060a1c), cDusk = new THREE.Color(0xff8f5a);
+const ETERNAL_DAY = true;
+const ASCENT_NEEDED = 60; // segundos voando para cima ate a viagem a Lua
+let ascent = 0;
+let timeOfDay = 0.25; // 0..1 ; 0.25 = meio-dia (fixo: dia para sempre)
+const cSpace = new THREE.Color(0x000006), cDay = new THREE.Color(0x87c5ff), cNight = new THREE.Color(0x060a1c), cDusk = new THREE.Color(0xff8f5a);
 const skyCol = new THREE.Color(), tmpC = new THREE.Color();
 const sunDir = new THREE.Vector3();
 let underwater = false;
@@ -737,7 +959,7 @@ function setFog() {
   scene.fog.far = underwater ? 22 : far * 0.98;
 }
 function updateSky(dt) {
-  timeOfDay = (timeOfDay + dt / DAY_LEN) % 1;
+  if (!ETERNAL_DAY) timeOfDay = (timeOfDay + dt / DAY_LEN) % 1;
   const a = timeOfDay * Math.PI * 2;
   sunDir.set(Math.cos(a) * 0.35, Math.sin(a), Math.cos(a) * 0.93).normalize();
   const elev = sunDir.y;
@@ -746,6 +968,8 @@ function updateSky(dt) {
   const dusk = Math.max(0, 1 - Math.abs(elev) / 0.3) * 0.65;
   skyCol.lerp(cDusk, dusk);
   if (underwater) skyCol.setRGB(0.1, 0.3, 0.62).multiplyScalar(0.25 + 0.75 * day);
+  const spaceF = Math.max(0, Math.min(1, (player.y - 110) / 420));
+  if (spaceF > 0) skyCol.lerp(cSpace, spaceF);
   scene.background.copy(skyCol);
   scene.fog.color.copy(skyCol);
   ambient.intensity = 0.3 + 0.42 * day;
@@ -756,9 +980,10 @@ function updateSky(dt) {
   sunLight.color.set(moonUp ? 0x8fa2ff : 0xffffff).lerp(cDusk, dusk * 0.5);
   sky.position.copy(camera.position);
   sunMesh.position.copy(sunDir).multiplyScalar(300); sunMesh.lookAt(camera.position);
-  moonMesh.position.copy(sunDir).multiplyScalar(-300); moonMesh.lookAt(camera.position);
-  sunMesh.visible = elev > -0.2; moonMesh.visible = elev < 0.2;
-  starMat.opacity = Math.max(0, 1 - day * 1.6) * 0.9;
+  moonMesh.position.copy(MOON_DIR).multiplyScalar(300); moonMesh.lookAt(camera.position);
+  moonMesh.scale.setScalar(2.3 + 3.2 * Math.min(1, ascent / ASCENT_NEEDED));
+  sunMesh.visible = elev > -0.2; moonMesh.visible = true;
+  starMat.opacity = Math.max(Math.max(0, 1 - day * 1.6) * 0.9, spaceF);
   stars.rotation.z = timeOfDay * Math.PI * 2;
 }
 
@@ -900,9 +1125,28 @@ function groundAt(x, z) {
   }
   return null;
 }
+function exposedToSky(m) {
+  const g = groundAt(Math.floor(m.x), Math.floor(m.z));
+  return !g || m.y + 0.5 > g.y;
+}
+function caveSpawn() {
+  if (mobs.filter(m => m.type === 'sombrinho').length >= 5) return false;
+  const a = Math.random() * Math.PI * 2, d = 8 + Math.random() * 26;
+  const x = Math.floor(player.x + Math.cos(a) * d), z = Math.floor(player.z + Math.sin(a) * d);
+  if (!chunks.has(key(x >> 4, z >> 4))) return false;
+  const h = heightAt(x, z);
+  for (let t = 0; t < 8; t++) {
+    const y = 4 + Math.floor(Math.random() * Math.max(1, h - 9));
+    if (getBlock(x, y, z) === AIR && getBlock(x, y + 1, z) === AIR && isSolid(getBlock(x, y - 1, z))) {
+      addMob('sombrinho', x + 0.5, y, z + 0.5); return true;
+    }
+  }
+  return false;
+}
 function isNight() { return sunDir.y < 0.02; }
 let spawnTimer = 0;
 function trySpawn() {
+  if (Math.random() < 0.5 && caveSpawn()) return;
   const night = isNight();
   const count = t => mobs.filter(m => m.type === t).length;
   const hostile = count('sombrinho'), fish = count('peixinho'), flies = count('borboleta');
@@ -992,7 +1236,7 @@ function updateMob(m, dt) {
   } else {
     m.g.rotation.z = Math.sin(performance.now() / 160 + m.x) * 0.03;
   }
-  if (m.y < -10) removeMob(m);
+  if (m.y < -10 || getBlock(Math.floor(m.x), Math.floor(m.y + 0.1), Math.floor(m.z)) === LAVA) removeMob(m);
 }
 // peixinho: nada dentro d'agua e vira quando encontra a margem
 function updateFish(m, dt, dxp, dzp) {
@@ -1033,7 +1277,7 @@ function updateMobs(dt) {
   for (let i = mobs.length - 1; i >= 0; i--) {
     const m = mobs[i];
     const d = Math.hypot(m.x - player.x, m.z - player.z);
-    if (d > 75 || (m.type === 'sombrinho' && sunDir.y > 0.2) || (m.type === 'borboleta' && sunDir.y < 0.02)) {
+    if (d > 75 || (m.type === 'sombrinho' && exposedToSky(m)) || (m.type === 'borboleta' && sunDir.y < 0.02)) {
       if (m.type === 'sombrinho' && d < 60) spawnColorParticles(m.x, m.y + 1, m.z, MOBS.sombrinho.color);
       removeMob(m); continue;
     }
@@ -1151,10 +1395,167 @@ function updateClouds(dt) {
 }
 const tmpCloudDay = new THREE.Color(0xffffff);
 
+// ---------------------------------------------------------------- viagem a Lua (cutscene)
+const cs = { on: false, t: 0, built: false, starting: false, ending: false };
+const CS_LEN = 15;
+function planetTexture(kind) {
+  const W = 256, H = 128, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d'), img = g.createImageData(W, H);
+  const craters = [];
+  if (kind === 'moon') for (let i = 0; i < 48; i++) {
+    const u = Math.random() * 2 - 1, a = Math.random() * 6.283, r = Math.sqrt(1 - u * u);
+    craters.push([Math.cos(a) * r, u, Math.sin(a) * r, 0.05 + Math.random() * 0.22]);
+  }
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const lon = (x / W) * Math.PI * 2, lat = (0.5 - y / H) * Math.PI;
+    const px = Math.cos(lat) * Math.cos(lon), py = Math.sin(lat), pz = Math.cos(lat) * Math.sin(lon);
+    let r, gr, b;
+    if (kind === 'earth') {
+      const land = n3(px * 2.6 + 10, py * 2.6, pz * 2.6) * 0.65 + n3(px * 6 + 3, py * 6, pz * 6) * 0.35;
+      if (Math.abs(py) > 0.86 + (n3(px * 5, py * 5, pz * 5) - 0.5) * 0.1) { r = 236; gr = 244; b = 250; }
+      else if (land > 0.52) {
+        const t = Math.min(1, (land - 0.52) * 7);
+        r = 72 + t * 70; gr = 152 - t * 25; b = 62 + t * 20;
+      } else { const d = land / 0.52; r = 20 + d * 25; gr = 70 + d * 50; b = 170 + d * 45; }
+      const cl = n3(px * 4 + 50, py * 8, pz * 4 + 50) * 0.7 + n3(px * 10, py * 10, pz * 10) * 0.3;
+      if (cl > 0.6) { const k = Math.min(0.85, (cl - 0.6) * 6); r += (250 - r) * k; gr += (250 - gr) * k; b += (252 - b) * k; }
+    } else {
+      let v = 150 + (n3(px * 5, py * 5, pz * 5) - 0.5) * 60 + (n3(px * 14, py * 14, pz * 14) - 0.5) * 26;
+      for (const cr of craters) {
+        const ang = Math.acos(Math.max(-1, Math.min(1, px * cr[0] + py * cr[1] + pz * cr[2])));
+        const d = ang / cr[3];
+        if (d < 1) v -= 40 * (1 - d * d); else if (d < 1.12) v += 18 * (1 - (d - 1) / 0.12);
+      }
+      r = v; gr = v * 0.99; b = v * 1.03;
+    }
+    const o = (y * W + x) * 4;
+    img.data[o] = r; img.data[o + 1] = gr; img.data[o + 2] = b; img.data[o + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; t.generateMipmaps = false;
+  return t;
+}
+function buildCutscene() {
+  if (cs.built) return;
+  cs.built = true;
+  cs.scene = new THREE.Scene();
+  cs.scene.background = new THREE.Color(0x000004);
+  cs.cam = new THREE.PerspectiveCamera(60, camera.aspect, 0.1, 9000);
+  const sun = new THREE.DirectionalLight(0xffffff, 1.2); sun.position.set(-0.4, 0.5, 1);
+  cs.scene.add(sun, new THREE.AmbientLight(0x6a7a9a, 0.9));
+  const sp = new Float32Array(1600 * 3);
+  for (let i = 0; i < 1600; i++) {
+    const u = Math.random() * 2 - 1, a = Math.random() * 6.283, r = Math.sqrt(1 - u * u);
+    sp[i * 3] = Math.cos(a) * r * 4000; sp[i * 3 + 1] = u * 4000; sp[i * 3 + 2] = Math.sin(a) * r * 4000;
+  }
+  const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(sp, 3));
+  cs.scene.add(new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xffffff, size: 2.2, sizeAttenuation: false, fog: false })));
+  cs.earth = new THREE.Mesh(new THREE.SphereGeometry(600, 48, 32), new THREE.MeshLambertMaterial({ map: planetTexture('earth') }));
+  cs.earth.position.set(-80, -700, -100);
+  const glowM = new THREE.Mesh(new THREE.SphereGeometry(640, 32, 24),
+    new THREE.MeshBasicMaterial({ color: 0x4aa0ff, transparent: true, opacity: 0.2, side: THREE.BackSide, blending: THREE.AdditiveBlending, depthWrite: false }));
+  glowM.position.copy(cs.earth.position);
+  cs.moon = new THREE.Mesh(new THREE.SphereGeometry(260, 48, 32), new THREE.MeshLambertMaterial({ map: planetTexture('moon') }));
+  cs.moon.position.set(150, 200, -2600);
+  cs.scene.add(cs.earth, glowM, cs.moon);
+  // astronauta de blocos (original)
+  cs.astro = new THREE.Group();
+  cs.body = new THREE.Group(); cs.astro.add(cs.body);
+  const B = (w, h, d, col, x, y, z, basic) => mbox(cs.body, w, h, d, col, x, y, z, basic);
+  B(0.8, 1.0, 0.5, 0xf2f4f8, 0, 0, 0);
+  B(0.62, 0.6, 0.62, 0xf2f4f8, 0, 0.82, 0);
+  B(0.5, 0.3, 0.1, 0xffc24a, 0, 0.84, 0.33, true);
+  B(0.3, 0.28, 0.05, 0xe0452e, 0, 0.1, 0.27);
+  B(0.62, 0.8, 0.3, 0x8a93a8, 0, 0.05, -0.4);
+  B(0.25, 0.8, 0.25, 0xe6e9ef, -0.55, 0.3, 0); B(0.25, 0.8, 0.25, 0xe6e9ef, 0.55, 0.3, 0);
+  B(0.3, 0.8, 0.3, 0xf2f4f8, -0.2, -0.9, 0); B(0.3, 0.8, 0.3, 0xf2f4f8, 0.2, -0.9, 0);
+  B(0.32, 0.2, 0.36, 0x8a93a8, -0.2, -1.35, 0.02); B(0.32, 0.2, 0.36, 0x8a93a8, 0.2, -1.35, 0.02);
+  cs.flame = new THREE.Group(); cs.flame.position.set(0, -0.2, -0.6); cs.body.add(cs.flame);
+  mbox(cs.flame, 0.3, 0.3, 1, 0xff8a1f, 0, 0, -0.5, true);
+  mbox(cs.flame, 0.16, 0.16, 0.7, 0xfff29a, 0, 0, -0.35, true);
+  cs.body.rotation.x = Math.PI / 2;
+  cs.astro.scale.setScalar(1.5);
+  cs.scene.add(cs.astro);
+}
+const CAPTIONS = [[0, 'Subindo… o céu vai ficando escuro.'], [4.5, 'A Lua está logo ali!'], [9.5, 'Aproximando… segure firme!'], [13, 'Pouso suave.']];
+const fadeEl = document.getElementById('fade'), capEl = document.getElementById('cap');
+const endEl = document.getElementById('moonend'), skipEl = document.getElementById('skip');
+const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _right = new THREE.Vector3(), _up = new THREE.Vector3(), _dir = new THREE.Vector3();
+const _a = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3(), _ta = new THREE.Vector3();
+function startMoonTrip() {
+  if (cs.on || cs.starting) return;
+  cs.starting = true; ascent = 0;
+  try { document.exitPointerLock(); } catch (e) { /* sem trava */ }
+  fadeEl.style.transition = 'opacity .8s'; fadeEl.style.opacity = 1;
+  setTimeout(() => {
+    buildCutscene();
+    cs.on = true; cs.t = 0; cs.ending = false; cs.starting = false;
+    document.body.classList.add('cs'); document.body.classList.remove('csend');
+    for (const k in keys) keys[k] = false;
+    fadeEl.style.transition = 'opacity 1.2s'; fadeEl.style.opacity = 0;
+  }, 900);
+}
+function skipCutscene() { if (cs.on && cs.t < CS_LEN) cs.t = CS_LEN; }
+function endMoonTrip() {
+  endEl.style.display = 'none';
+  fadeEl.style.transition = 'opacity .6s'; fadeEl.style.opacity = 1;
+  startPlay();
+  setTimeout(() => {
+    cs.on = false; cs.ending = false;
+    document.body.classList.remove('cs', 'csend');
+    player.fly = false; respawn();
+    nameEl.textContent = 'De volta à Terra!'; nameEl.style.opacity = 1; nameTimer = 2.4;
+    fadeEl.style.transition = 'opacity 1s'; fadeEl.style.opacity = 0;
+  }, 700);
+}
+document.getElementById('back').addEventListener('click', endMoonTrip);
+skipEl.addEventListener('click', skipCutscene);
+function updateCutscene(dt) {
+  cs.t += dt;
+  const t = cs.t, u = Math.min(1, t / CS_LEN);
+  cs.cam.aspect = camera.aspect;
+  // trajeto: do ponto de partida ate perto da superficie da Lua (devagar, acelera, freia)
+  _dir.copy(cs.moon.position).normalize();
+  const L = cs.moon.position.length() - 260 - 7;
+  const e = u * u * (3 - 2 * u), speed = 6 * u * (1 - u);
+  cs.astro.position.copy(_dir).multiplyScalar(L * e);
+  cs.astro.lookAt(cs.moon.position);
+  cs.body.rotation.z = Math.sin(t * 2) * 0.08;
+  cs.flame.scale.set(1, 1, (0.3 + 0.9 * speed) * (0.85 + Math.random() * 0.3));
+  cs.earth.rotation.y += dt * 0.02; cs.moon.rotation.y += dt * 0.03;
+  // camera: orbita -> persegue -> plano lateral no pouso
+  _right.crossVectors(_dir, _v1.set(0, 1, 0)).normalize();
+  _up.crossVectors(_right, _dir).normalize();
+  const ang = 0.5 + t * 0.35, A = cs.astro.position;
+  _a.copy(A).addScaledVector(_right, Math.cos(ang) * 7).addScaledVector(_up, 2).addScaledVector(_dir, -Math.sin(ang) * 7);
+  _c.copy(A).addScaledVector(_dir, -9).addScaledVector(_up, 2.8);
+  _d.copy(A).addScaledVector(_right, 11).addScaledVector(_up, 3).addScaledVector(_dir, -2);
+  const w1 = smooth(0.28, 0.45, u), w2 = smooth(0.8, 0.92, u);
+  cs.cam.position.copy(_a).lerp(_c, w1).lerp(_d, w2);
+  _ta.copy(A).addScaledVector(_dir, 6 * w1 * (1 - w2));
+  cs.cam.lookAt(_ta);
+  cs.cam.fov = 60 + 12 * speed; cs.cam.updateProjectionMatrix();
+  let cap = '';
+  for (const [ts, txt] of CAPTIONS) if (t >= ts) cap = txt;
+  if (capEl.textContent !== cap) capEl.textContent = cap;
+  if (t >= CS_LEN && !cs.ending) {
+    cs.ending = true;
+    fadeEl.style.transition = 'opacity .9s'; fadeEl.style.opacity = 1;
+    setTimeout(() => {
+      document.body.classList.add('csend');
+      capEl.textContent = '';
+      endEl.style.display = 'flex';
+      fadeEl.style.transition = 'opacity 1.2s'; fadeEl.style.opacity = 0;
+    }, 1000);
+  }
+}
+
 // ---------------------------------------------------------------- loop
 const coordsEl = document.getElementById('coords'), fpsEl = document.getElementById('fps'), modeEl = document.getElementById('mode');
 const waterEl = document.getElementById('water');
-let last = performance.now(), fpsAcc = 0, fpsN = 0;
+let last = performance.now(), fpsAcc = 0, fpsN = 0, hintStage = 0;
 
 function frame(now) {
   requestAnimationFrame(frame);
@@ -1171,6 +1572,14 @@ function frame(now) {
       if (keys.ArrowUp) player.pitch = Math.min(1.55, player.pitch + 1.5 * dt);
       if (keys.ArrowDown) player.pitch = Math.max(-1.55, player.pitch - 1.5 * dt);
     }
+  }
+  if (!cs.on && !cs.starting) {
+    if (active() && player.fly && player.vy > 2 && player.y > 60) ascent += dt;
+    else if (ascent > 0) ascent = Math.max(0, ascent - dt * 0.35);
+    if (ascent > 15 && hintStage < 1) { hintStage = 1; nameEl.textContent = 'Tem algo brilhando lá em cima… continue subindo!'; nameEl.style.opacity = 1; nameTimer = 3.5; }
+    if (ascent > 40 && hintStage < 2) { hintStage = 2; nameEl.textContent = 'A Lua está ficando enorme!'; nameEl.style.opacity = 1; nameTimer = 3.5; }
+    if (ascent < 5) hintStage = 0;
+    if (ascent >= ASCENT_NEEDED) startMoonTrip();
   }
   updateChunks(2, 2);
   updateParticles(dt);
@@ -1200,7 +1609,9 @@ function frame(now) {
   if (nameTimer > 0 && (nameTimer -= dt) <= 0) nameEl.style.opacity = 0;
   coordsEl.textContent = 'X ' + player.x.toFixed(1) + '  Y ' + player.y.toFixed(1) + '  Z ' + player.z.toFixed(1);
   modeEl.textContent = player.fly ? 'Voando' : (player.inWater ? 'Nadando' : '');
-  renderer.render(scene, camera);
+  waterU.uTime.value = now / 1000;
+  if (cs.on) { updateCutscene(dt); renderer.render(cs.scene, cs.cam); }
+  else renderer.render(scene, camera);
 }
 
 // ---------------------------------------------------------------- inicio
@@ -1210,13 +1621,16 @@ function preload(r) {
   for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) { const c = chunks.get(key(pcx + dx, pcz + dz)); if (c && !c.meshed) remesh(c); }
 }
 function init() {
+  applySettings(false);
   if (save && save.player) {
     Object.assign(player, save.player);
     player.y += 0.05;
   } else {
     const s = findSpawn();
     player.x = s[0] + 0.5; player.z = s[2] + 0.5; player.y = s[1] + 2;
+    player.yaw = s[3] || 0; player.pitch = -0.12;
   }
+  updateMenu();
   setFog();
   preload(2);
   last = performance.now();
@@ -1224,6 +1638,6 @@ function init() {
   loadingEl.style.display = 'none';
 }
 // permite que testes automatizados abram o jogo sem clique
-window.__blocoverso = { player, startPlay, getBlock, setBlock, chunks, mobs, addMob, setTime: t => { timeOfDay = t; } };
+window.__blocoverso = { cs, startMoonTrip, setAscent: v => { ascent = v; }, player, startPlay, getBlock, setBlock, chunks, mobs, addMob, setTime: t => { timeOfDay = t; } };
 setTimeout(init, 30);
 })();

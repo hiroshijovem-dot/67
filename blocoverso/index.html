@@ -3,8 +3,9 @@
 <head>
 <meta charset="utf-8">
 <title>Blocoverso</title>
-<meta name="claude:search" content="Blocoverso é um jogo 3D de blocos em primeira pessoa no navegador. Você explora um mundo infinito gerado proceduralmente, quebra e coloca blocos, nada nos lagos e vê o dia virar noite. Visual de pixel art com texturas próprias, parecido com os jogos de construção de voxels (estilo sandbox).">
+<meta name="claude:search" content="Blocoverso é um jogo 3D de blocos em primeira pessoa no navegador. Você nasce numa praia com palmeiras e mar animado, explora um mundo infinito com cavernas de lava, quebra e coloca blocos, encontra animais e voa até a Lua. Visual de pixel art com texturas próprias, parecido com os jogos de construção de voxels (estilo sandbox).">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -14,27 +15,55 @@
 <div id="hud"><span id="coords"></span><br><span id="fps"></span><br><span id="mode"></span></div>
 <div id="blockname"></div>
 <div id="hotbar"></div>
+
 <div id="overlay">
-  <div class="panel">
-    <h1>BLOCOVERSO</h1>
-    <p class="sub">Um mundo de blocos infinito. Quebre, construa, explore.</p>
-    <button id="play">Jogar</button>
-    <div class="row">
-      <button id="newworld" class="small">Novo mundo</button>
-      <label>Distância
-        <select id="dist"><option value="4">Perto</option><option value="6" selected>Média</option><option value="9">Longe</option></select>
-      </label>
+  <div class="menu">
+    <div class="logo"><span class="l1">BLOCO</span><span class="l2">VERSO</span></div>
+    <p class="sub">Praias, cavernas de lava e uma Lua esperando por você.</p>
+    <div class="cards">
+      <section class="card main">
+        <h2 id="menutitle">Bem-vindo</h2>
+        <button id="play" class="big">▶ Jogar</button>
+        <button id="newworld" class="btn">Novo mundo</button>
+        <p id="worldinfo" class="info"></p>
+      </section>
+      <section class="card opts">
+        <h2>Opções</h2>
+        <label class="row"><span>Distância de visão</span>
+          <select id="dist"><option value="4">Perto</option><option value="6">Média</option><option value="9">Longe</option></select>
+        </label>
+        <label class="row"><span>Campo de visão</span><input type="range" id="fov" min="60" max="100" step="1" value="72"><output id="fovv">72°</output></label>
+        <label class="row"><span>Sensibilidade</span><input type="range" id="sens" min="0.4" max="2.5" step="0.1" value="1"><output id="sensv">1.0×</output></label>
+        <label class="row chk"><span>Som</span><input type="checkbox" id="sound" checked></label>
+      </section>
+      <section class="card keys">
+        <h2>Controles</h2>
+        <ul>
+          <li><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span> andar</li>
+          <li><span><kbd>Espaço</kbd></span> pular</li>
+          <li><span><kbd>Shift</kbd></span> correr</li>
+          <li><span><kbd>Clique</kbd></span> quebrar / colocar</li>
+          <li><span><kbd>1–9</kbd><kbd>Roda</kbd></span> trocar bloco</li>
+          <li><span><kbd>F</kbd><kbd>Espaço ×2</kbd></span> voar</li>
+          <li><span><kbd>M</kbd></span> som</li>
+          <li><span><kbd>Esc</kbd></span> pausar</li>
+        </ul>
+      </section>
     </div>
-    <ul class="keys">
-      <li><b>W A S D</b> andar &nbsp; <b>Espaço</b> pular &nbsp; <b>Shift</b> correr</li>
-      <li><b>Clique esquerdo</b> quebrar &nbsp; <b>Direito</b> colocar &nbsp; <b>Meio</b> copiar bloco</li>
-      <li><b>1–9</b> ou <b>roda do mouse</b> escolhe o bloco</li>
-      <li><b>Espaço 2x</b> ou <b>F</b> voar (Shift desce) &nbsp; <b>M</b> som</li>
-      <li class="dim">Se o mouse não travar: arraste para olhar, clique para quebrar.</li>
-    </ul>
+    <p id="tip" class="tip"></p>
+    <p class="dim">Se o mouse não travar: arraste para olhar e clique para quebrar.</p>
   </div>
 </div>
-<div id="loading">Gerando mundo…</div>
+
+<div id="fade"></div>
+<div id="cap"></div>
+<button id="skip" class="btn">Pular ⏭</button>
+<div id="moonend"><div class="menu small">
+  <div class="logo"><span class="l1">NA</span><span class="l2">LUA!</span></div>
+  <p class="sub">Você voou até a Lua. Daqui, a Terra parece um bloquinho azul e verde.</p>
+  <button id="back" class="big">Voltar à Terra</button>
+</div></div>
+<div id="loading"><div class="spin"></div>Gerando mundo…</div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="game.js"></script>
 </body>
