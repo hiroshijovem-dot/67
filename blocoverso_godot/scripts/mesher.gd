@@ -30,6 +30,14 @@ static var SEA_SH: Array = [Color(0.42, 0.9, 0.92), Color(0.44, 0.82, 0.86), Col
 static var SEA_DP: Array = [Color(0.03, 0.3, 0.52), Color(0.08, 0.4, 0.6), Color(0.32, 0.5, 0.62)]
 const SEA_ROUGH := [0.8, 1.0, 1.4]
 static var face_ao: Array = []
+## tabelas por id de bloco (0..255): opaco e folhagem, iguais a Blk.is_opaque e Blk.is_foliage
+static var _OPQ := PackedByteArray()
+static var _FOL := PackedByteArray()
+## margens das copias usadas na montagem: blocos (3 blocos em volta) e nivel do mar (6 blocos em volta)
+const PAD := 3
+const PADW := 22       # Gen.CS + 2 * PAD
+const SEA_PAD := 6
+const SEA_W := 28      # Gen.CS + 2 * SEA_PAD
 
 
 class Buf:
@@ -39,6 +47,14 @@ class Buf:
 	var uv := PackedVector2Array()   # textura do atlas (blocos opacos, vidro, lava, lanterna, alga)
 	var wv := PackedVector2Array()   # agua: espuma (x) e rugosidade (y), para o shader
 	var idx := PackedInt32Array()
+
+
+## Copia dos blocos de um chunk e da sua vizinhanca, para ler vizinhos por indice (sem chamadas ao mundo).
+class Ctx:
+	var bx: int = 0
+	var bz: int = 0
+	var g := PackedByteArray()     # blocos com margem de PAD em x e z; y de 0 a CH-1
+	var sea := PackedByteArray()   # 1 onde tem agua no nivel do mar, com margem de SEA_PAD em x e z
 
 
 static func _build_ao() -> Array:
@@ -68,23 +84,60 @@ static func _build_ao() -> Array:
 	return out
 
 
-static func _blk(world, data: PackedByteArray, bx: int, bz: int, x: int, y: int, z: int) -> int:
-	if x >= 0 and x < Gen.CS and z >= 0 and z < Gen.CS and y >= 0 and y < Gen.CH:
-		return data[Gen.cidx(x, y, z)]
-	return world.get_block(bx + x, y, bz + z)
+## Monta a copia de blocos do chunk e da vizinhanca. Mesmos valores que world.get_block daria.
+static func _ctx(world, cd: ChunkData) -> Ctx:
+	var c := Ctx.new()
+	var CS: int = Gen.CS
+	var CH: int = Gen.CH
+	c.bx = cd.cx * CS
+	c.bz = cd.cz * CS
+	c.g.resize(PADW * PADW * CH)
+	for z in range(-PAD, CS + PAD):
+		var czo: int = floori(float(z) / float(CS))
+		var lz: int = z - czo * CS
+		for x in range(-PAD, CS + PAD):
+			var cxo: int = floori(float(x) / float(CS))
+			var lx: int = x - cxo * CS
+			var base: int = ((x + PAD) * PADW + (z + PAD)) * CH
+			var src: ChunkData = cd
+			if cxo != 0 or czo != 0:
+				src = world.chunks.get(Vector2i(cd.cx + cxo, cd.cz + czo))
+			if src == null:
+				for y in range(CH):
+					c.g[base + y] = Blk.AIR
+				continue
+			var sd: PackedByteArray = src.data
+			var col: int = lz * CS + lx
+			for y in range(CH):
+				c.g[base + y] = sd[y * CS * CS + col]
+	# nivel do mar com margem maior, para a distancia da areia a agua
+	c.sea.resize(SEA_W * SEA_W)
+	for z in range(-SEA_PAD, CS + SEA_PAD):
+		for x in range(-SEA_PAD, CS + SEA_PAD):
+			c.sea[(x + SEA_PAD) * SEA_W + (z + SEA_PAD)] = 1 if world.get_block(c.bx + x, Gen.SEA, c.bz + z) == Blk.WATER else 0
+	return c
+
+
+## Bloco numa posicao local do chunk (aceita a margem). Y fora do mundo: pedra embaixo, ar em cima.
+static func _g(c: Ctx, x: int, y: int, z: int) -> int:
+	if y < 0:
+		return Blk.STONE
+	if y >= Gen.CH:
+		return Blk.AIR
+	return c.g[((x + PAD) * PADW + (z + PAD)) * Gen.CH + y]
 
 
 ## Profundidade da agua de uma coluna: blocos de agua a partir do nivel do mar, ate 10. 0 se nao tem agua.
-static func _sea_depth(world, data: PackedByteArray, bx: int, bz: int, cx: int, cz: int, dcache: Array) -> float:
+static func _sea_depth(c: Ctx, cx: int, cz: int, dcache: Array) -> float:
 	var inside: bool = cx >= 0 and cx < Gen.CS and cz >= 0 and cz < Gen.CS
 	var ci: int = cz * Gen.CS + cx
 	if inside and float(dcache[ci]) >= 0.0:
 		return float(dcache[ci])
 	var d: float = 0.0
-	if _blk(world, data, bx, bz, cx, Gen.SEA, cz) == Blk.WATER:
+	if _g(c, cx, Gen.SEA, cz) == Blk.WATER:
 		var yy: int = Gen.SEA
 		var n: int = 0
-		while yy >= 0 and n < 10 and _blk(world, data, bx, bz, cx, yy, cz) == Blk.WATER:
+		while yy >= 0 and n < 10 and _g(c, cx, yy, cz) == Blk.WATER:
 			n += 1
 			yy -= 1
 		d = float(n)
@@ -94,12 +147,12 @@ static func _sea_depth(world, data: PackedByteArray, bx: int, bz: int, cx: int, 
 
 
 ## Distancia (em blocos) da coluna ate a agua do mar mais proxima, ate 6 blocos (wetOf do site).
-static func _wet(world, data: PackedByteArray, bx: int, bz: int, x: int, z: int) -> float:
+static func _wet(c: Ctx, x: int, z: int) -> float:
 	var best: int = 49
 	for dz in range(-6, 7):
 		for dx in range(-6, 7):
 			var d2: int = dx * dx + dz * dz
-			if d2 < best and _blk(world, data, bx, bz, x + dx, Gen.SEA, z + dz) == Blk.WATER:
+			if d2 < best and c.sea[(x + dx + SEA_PAD) * SEA_W + (z + dz + SEA_PAD)] == 1:
 				best = d2
 	return sqrt(float(best))
 
@@ -108,6 +161,13 @@ static func _wet(world, data: PackedByteArray, bx: int, bz: int, x: int, z: int)
 static func build(world, cd: ChunkData) -> Array:
 	if face_ao.is_empty():
 		face_ao = _build_ao()
+	if _OPQ.is_empty():
+		_OPQ.resize(256)
+		_FOL.resize(256)
+		for i in range(256):
+			_OPQ[i] = 1 if Blk.is_opaque(i) else 0
+			_FOL[i] = 1 if Blk.is_foliage(i) else 0
+	var c: Ctx = _ctx(world, cd)
 	var bx: int = cd.cx * Gen.CS
 	var bz: int = cd.cz * Gen.CS
 	var data: PackedByteArray = cd.data
@@ -141,6 +201,13 @@ static func build(world, cd: ChunkData) -> Array:
 	var dcache: Array = []
 	dcache.resize(Gen.CS * Gen.CS)
 	dcache.fill(-1.0)
+	# vizinhos de cada bloco lidos direto da copia (sem chamadas), e tabelas de opacidade e folhagem por id
+	var g: PackedByteArray = c.g
+	var sx: int = PADW * Gen.CH
+	var sz: int = Gen.CH
+	var ch: int = Gen.CH
+	var nbs := PackedInt32Array()
+	nbs.resize(6)
 	for y in range(0, top + 1):
 		for z in range(Gen.CS):
 			for x in range(Gen.CS):
@@ -150,30 +217,36 @@ static func build(world, cd: ChunkData) -> Array:
 				if id == Blk.ALGA:
 					_algae(ba, bx, bz, x, y, z)
 					continue
-				var opaque: bool = Blk.is_opaque(id)
-				var foliage: bool = Blk.is_foliage(id)
+				var gi: int = ((x + PAD) * PADW + (z + PAD)) * ch + y
+				nbs[0] = g[gi - sx]
+				nbs[1] = g[gi + sx]
+				nbs[2] = Blk.STONE if y == 0 else g[gi - 1]
+				nbs[3] = Blk.AIR if y == ch - 1 else g[gi + 1]
+				nbs[4] = g[gi - sz]
+				nbs[5] = g[gi + sz]
+				var opaque: bool = _OPQ[id] == 1
+				var foliage: bool = _FOL[id] == 1
 				var B: Buf = bl if foliage else (bo if opaque else (bw if id == Blk.WATER else bt))
 				for fi in range(6):
-					var nrm: Array = FACE_N[fi]
-					var nid: int = _blk(world, data, bx, bz, x + nrm[0], y + nrm[1], z + nrm[2])
+					var nid: int = nbs[fi]
 					if opaque:
 						# so o solido comum esconde a face; folhagem nao esconde o que esta atras dos furos
-						if Blk.is_opaque(nid) and not Blk.is_foliage(nid):
+						if _OPQ[nid] == 1 and _FOL[nid] == 0:
 							continue
 						# folha contra folha: so o casco de fora
-						if foliage and Blk.is_foliage(nid):
+						if foliage and _FOL[nid] == 1:
 							continue
 					elif id == Blk.WATER:
 						if nid != Blk.AIR:
 							continue
 					else:
-						if nid == id or Blk.is_opaque(nid):
+						if nid == id or _OPQ[nid] == 1:
 							continue
-					_face(world, data, bx, bz, x, y, z, id, fi, B, col_top, lamps, bio_arr, sea_type, wet, dcache)
+					_face(c, x, y, z, id, fi, B, col_top, lamps, bio_arr, sea_type, wet, dcache)
 	return [bo, bt, bw, ba, bl]
 
 
-static func _face(world, data: PackedByteArray, bx: int, bz: int, x: int, y: int, z: int, id: int, fi: int, B: Buf, col_top: PackedInt32Array, lamps: Array, bio_arr: PackedByteArray, sea_type: PackedByteArray, wet: Array, dcache: Array) -> void:
+static func _face(c: Ctx, x: int, y: int, z: int, id: int, fi: int, B: Buf, col_top: PackedInt32Array, lamps: Array, bio_arr: PackedByteArray, sea_type: PackedByteArray, wet: Array, dcache: Array) -> void:
 	var fc: Array = FACE_C[fi]
 	var nrm: Array = FACE_N[fi]
 	var slot: int = FACE_SLOT[fi]
@@ -195,25 +268,31 @@ static func _face(world, data: PackedByteArray, bx: int, bz: int, x: int, y: int
 			var dl: float = Vector3(L.x - (x + nrm[0]), L.y - (y + nrm[1]), L.z - (z + nrm[2])).length()
 			if dl < 3.5:
 				lamp = maxf(lamp, 1.0 - dl / 3.5)
+		# brilho da lava: so as lavas numa caixa de 2 blocos em volta da face
 		if y <= 12:
 			var ox: int = x + nrm[0]
 			var oy: int = y + nrm[1]
 			var oz: int = z + nrm[2]
-			for dy in range(-2, 3):
+			var g: PackedByteArray = c.g
+			for dx in range(-2, 3):
 				for dz in range(-2, 3):
-					for dx in range(-2, 3):
-						if _blk(world, data, bx, bz, ox + dx, oy + dy, oz + dz) == Blk.LAVA:
+					var col: int = ((ox + dx + PAD) * PADW + (oz + dz + PAD)) * Gen.CH
+					for dy in range(-2, 3):
+						var yy: int = oy + dy
+						if yy < 0 or yy >= Gen.CH:
+							continue
+						if g[col + yy] == Blk.LAVA:
 							glow = maxf(glow, 1.0 - sqrt(float(dx * dx + dy * dy + dz * dz)) / 3.2)
 	var lower: bool = false
 	if id == Blk.WATER:
-		lower = _blk(world, data, bx, bz, x, y + 1, z) != Blk.WATER
+		lower = _g(c, x, y + 1, z) != Blk.WATER
 	var col_i: int = z * Gen.CS + x
 	var sea: int = sea_type[col_i]
 	var aoA: Array = [0, 0, 0, 0]
 	for k in range(4):
 		var v: Array = fc[k]
 		var yv: float = float(y + v[1]) - (0.12 if (lower and v[1] == 1) else 0.0)
-		B.p.append(Vector3(float(bx + x + v[0]), yv, float(bz + z + v[2])))
+		B.p.append(Vector3(float(c.bx + x + v[0]), yv, float(c.bz + z + v[2])))
 		B.n.append(Vector3(nrm[0], nrm[1], nrm[2]))
 		var offs: Array = face_ao[fi][k]
 		var o0: Vector3i = offs[0]
@@ -221,23 +300,23 @@ static func _face(world, data: PackedByteArray, bx: int, bz: int, x: int, y: int
 		var o2: Vector3i = offs[2]
 		var ao: int = 3
 		if opaque:
-			var s1: int = 1 if Blk.is_opaque(_blk(world, data, bx, bz, x + o0.x, y + o0.y, z + o0.z)) else 0
-			var s2: int = 1 if Blk.is_opaque(_blk(world, data, bx, bz, x + o1.x, y + o1.y, z + o1.z)) else 0
-			var cn: int = 1 if Blk.is_opaque(_blk(world, data, bx, bz, x + o2.x, y + o2.y, z + o2.z)) else 0
+			var s1: int = 1 if Blk.is_opaque(_g(c, x + o0.x, y + o0.y, z + o0.z)) else 0
+			var s2: int = 1 if Blk.is_opaque(_g(c, x + o1.x, y + o1.y, z + o1.z)) else 0
+			var cn: int = 1 if Blk.is_opaque(_g(c, x + o2.x, y + o2.y, z + o2.z)) else 0
 			ao = 0 if (s1 == 1 and s2 == 1) else 3 - (s1 + s2 + cn)
 		aoA[k] = ao
 		if id == Blk.WATER:
 			var foam: float = 0.0
 			if fi == 3:
-				var a1: int = 1 if Blk.is_opaque(_blk(world, data, bx, bz, x + o0.x, y, z + o0.z)) else 0
-				var a2: int = 1 if Blk.is_opaque(_blk(world, data, bx, bz, x + o1.x, y, z + o1.z)) else 0
-				var a3: int = 1 if Blk.is_opaque(_blk(world, data, bx, bz, x + o2.x, y, z + o2.z)) else 0
+				var a1: int = 1 if Blk.is_opaque(_g(c, x + o0.x, y, z + o0.z)) else 0
+				var a2: int = 1 if Blk.is_opaque(_g(c, x + o1.x, y, z + o1.z)) else 0
+				var a3: int = 1 if Blk.is_opaque(_g(c, x + o2.x, y, z + o2.z)) else 0
 				foam = minf(1.0, float(a1 + a2 + a3) * 0.65)
 			# profundidade suavizada: media das 4 colunas em volta do vertice, sem degraus no fundo
 			var dsum: float = 0.0
 			for ox2 in [-1, 0]:
 				for oz2 in [-1, 0]:
-					dsum += _sea_depth(world, data, bx, bz, x + v[0] + ox2, z + v[2] + oz2, dcache)
+					dsum += _sea_depth(c, x + v[0] + ox2, z + v[2] + oz2, dcache)
 			var dd: float = minf(1.0, dsum / 4.0 / 6.0)
 			var sh2: float = 1.0 if fi == 3 else 0.82
 			var colr: Color = (SEA_SH[sea] as Color).lerp(SEA_DP[sea] as Color, dd) * sh2
@@ -252,7 +331,7 @@ static func _face(world, data: PackedByteArray, bx: int, bz: int, x: int, y: int
 				B.c.append(Color(1.25, 1.12, 0.8, 1.0))
 			else:
 				# a textura ja traz a cor do bloco; aqui so entram a luz, a tinta do bioma e a umidade da areia
-				var c: float = shade * AOB[ao]
+				var c2: float = shade * AOB[ao]
 				var tr: float = 1.0
 				var tg: float = 1.0
 				var tb: float = 1.0
@@ -262,16 +341,16 @@ static func _face(world, data: PackedByteArray, bx: int, bz: int, x: int, y: int
 					tb = 0.7
 				if id == Blk.SAND or id == Blk.SANDW:
 					if wet[col_i] < 0.0:
-						wet[col_i] = _wet(world, data, bx, bz, x, z)
+						wet[col_i] = _wet(c, x, z)
 					var t: float = minf(1.0, float(wet[col_i]) / 6.0)
 					var sm: float = t * t * (3.0 - 2.0 * t)
 					tr = 0.42 + 0.61 * sm
 					tg = 0.38 + 0.62 * sm
 					tb = 0.32 + 0.5 * sm
 				B.c.append(Color(
-					c * sky * tr + glow * 0.9 + lamp * 1.0,
-					c * sky * tg + glow * 0.38 + lamp * 0.85,
-					c * sky * tb + glow * 0.08 + lamp * 0.45, 1.0))
+					c2 * sky * tr + glow * 0.9 + lamp * 1.0,
+					c2 * sky * tg + glow * 0.38 + lamp * 0.85,
+					c2 * sky * tb + glow * 0.08 + lamp * 0.45, 1.0))
 	# dois triangulos por face; a orientacao de cada um e conferida contra a normal (frente = horario no Godot)
 	var n3 := Vector3(nrm[0], nrm[1], nrm[2])
 	if aoA[0] + aoA[3] > aoA[1] + aoA[2]:
