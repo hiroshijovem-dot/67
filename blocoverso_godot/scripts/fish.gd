@@ -1,7 +1,9 @@
 class_name Fishes
 extends Node3D
-## Peixes na agua, so visual: cardumes que nadam em volta do jogador e nao saem da agua.
-## Sem colisao. Corpo com nadadeiras (um MultiMesh, cor por peixe), olhos (outro MultiMesh).
+## Peixes e medusas na agua, so visual: cardumes que nadam em volta do jogador e nao saem da agua.
+## Sem colisao. Cada bioma do mar tem seus peixes: tropical (pequenos e coloridos), temperado (medios,
+## prateados) e frio (grandes e escuros). As medusas flutuam perto da superficie, pulsando.
+## Corpo com nadadeiras (um MultiMesh, cor por peixe), olhos (outro MultiMesh).
 ## Cada cardume anda numa direcao que gira devagar, e os peixes se mantem perto do centro dele.
 
 const COUNT := 40
@@ -10,18 +12,21 @@ const NEAR_MIN := 8.0
 const NEAR_MAX := 34.0
 const BODY_LEN := 1.4
 const BODY_H := 0.22
-const COLORS: Array[Color] = [
-	Color(0.15, 0.4, 0.95),   # azul (cirurgiao)
-	Color(1.0, 0.82, 0.15),   # amarelo
-	Color(0.75, 0.8, 0.85),   # prateado
-	Color(1.0, 0.45, 0.1),    # laranja
-	Color(0.22, 0.24, 0.28),  # cinza escuro
-	Color(1.0, 0.45, 0.6),    # rosa
+const MEDUSAS := 8
+## cores por bioma do mar (0 tropical, 1 temperado, 2 frio); cada cardume escolhe uma
+const PALETA: Array = [
+	[Color(1.0, 0.45, 0.1), Color(1.0, 0.82, 0.15), Color(0.15, 0.4, 0.95), Color(1.0, 0.45, 0.6)],
+	[Color(0.75, 0.8, 0.85), Color(0.35, 0.5, 0.4), Color(0.22, 0.24, 0.28), Color(0.5, 0.7, 0.85)],
+	[Color(0.2, 0.25, 0.3), Color(0.55, 0.4, 0.2), Color(0.1, 0.2, 0.35), Color(0.7, 0.75, 0.8)],
 ]
+## tamanho do peixe por bioma
+const TAMANHO: Array = [0.8, 1.0, 1.35]
+const MEDUSA_COLORS: Array = [Color(1.0, 0.6, 0.9, 0.5), Color(0.5, 0.9, 1.0, 0.5), Color(0.7, 0.5, 1.0, 0.5)]
 
 var world
 var body_mm: MultiMesh
 var eye_mm: MultiMesh
+var jelly_mm: MultiMesh
 var pos := PackedVector3Array()
 var dir := PackedVector3Array()
 var spd := PackedFloat32Array()
@@ -30,7 +35,14 @@ var active := PackedByteArray()
 var school := PackedInt32Array()
 var school_dir := PackedVector3Array()
 var school_color: Array[Color] = []
+var school_bio := PackedInt32Array()
+var school_size := PackedFloat32Array()
+var school_t := PackedFloat32Array()
 var centers := PackedVector3Array()
+var jpos := PackedVector3Array()
+var jdir := PackedVector3Array()
+var jphase := PackedFloat32Array()
+var jact := PackedByteArray()
 var t: float = 0.0
 
 
@@ -47,10 +59,14 @@ func _ready() -> void:
 	school.resize(COUNT)
 	school_dir.resize(SCHOOLS)
 	centers.resize(SCHOOLS)
+	school_bio.resize(SCHOOLS)
+	school_size.resize(SCHOOLS)
+	school_t.resize(SCHOOLS)
+	school_color.resize(SCHOOLS)
 	for s in range(SCHOOLS):
 		var a: float = randf() * TAU
 		school_dir[s] = Vector3(cos(a), 0.0, sin(a))
-		school_color.append(COLORS[randi() % COLORS.size()])
+		_novo_cardume(s, randi() % 3)
 	for i in range(COUNT):
 		school[i] = i % SCHOOLS
 	var mat := StandardMaterial3D.new()
@@ -63,6 +79,22 @@ func _ready() -> void:
 	var eb := BoxMesh.new()
 	eb.size = Vector3(0.08, 0.08, 0.08)
 	eye_mm = _make_mm(eb, em, COUNT * 2, false)
+	# medusas: disco translucido que pulsa, com brilho proprio para aparecer no fundo escuro
+	jpos.resize(MEDUSAS)
+	jdir.resize(MEDUSAS)
+	jphase.resize(MEDUSAS)
+	jact.resize(MEDUSAS)
+	var jm := SphereMesh.new()
+	jm.radius = 0.4
+	jm.height = 0.5
+	var jmat := StandardMaterial3D.new()
+	jmat.vertex_color_use_as_albedo = true
+	jmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	jmat.emission_enabled = true
+	jmat.emission = Color(0.6, 0.8, 0.9)
+	jmat.emission_energy_multiplier = 0.5
+	jmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	jelly_mm = _make_mm(jm, jmat, MEDUSAS, true)
 
 
 func _make_mm(mesh: Mesh, mat: Material, count: int, use_col: bool) -> MultiMesh:
@@ -127,6 +159,14 @@ static func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) -> void:
 	st.add_vertex(c)
 
 
+## Define o bioma (cor e tamanho) de um cardume.
+func _novo_cardume(s: int, bio: int) -> void:
+	school_bio[s] = bio
+	school_size[s] = TAMANHO[bio]
+	var cores: Array = PALETA[bio]
+	school_color[s] = cores[randi() % cores.size()] as Color
+
+
 func update(dt: float, px: float, py: float, pz: float) -> void:
 	t += dt
 	var me := Vector3(px, py, pz)
@@ -141,6 +181,10 @@ func update(dt: float, px: float, py: float, pz: float) -> void:
 			ccount[school[i]] += 1
 	for s in range(SCHOOLS):
 		centers[s] = csum[s] / float(ccount[s]) if ccount[s] > 0 else me
+		# cardume sem peixe perto do jogador pode trocar de bioma (de vez em quando, para nao piscar)
+		if ccount[s] == 0 and school_t[s] <= t:
+			_novo_cardume(s, Gen.sea_bio_at(me.x + randf_range(-40.0, 40.0), me.z + randf_range(-40.0, 40.0)))
+			school_t[s] = t + 6.0
 		# cada cardume gira a direcao devagar, em sentidos diferentes
 		var spin: float = 0.06 if s % 2 == 0 else -0.05
 		school_dir[s] = school_dir[s].rotated(Vector3.UP, dt * spin)
@@ -150,6 +194,7 @@ func update(dt: float, px: float, py: float, pz: float) -> void:
 		else:
 			_swim(i, dt)
 		_apply(i)
+	_update_medusas(dt, me)
 
 
 func _respawn(i: int, me: Vector3) -> void:
@@ -209,14 +254,50 @@ func _apply(i: int) -> void:
 		eye_mm.set_instance_transform(2 * i, hidden)
 		eye_mm.set_instance_transform(2 * i + 1, hidden)
 		return
-	# o corpo balanca de lado (como um peixe nadando) e sobe e desce um pouco
+	# o corpo balanca de lado (como um peixe nadando) e sobe e desce um pouco; o tamanho e do bioma
 	var sway: float = sin(t * 7.0 + phase[i]) * 0.07
 	var bob: float = sin(t * 1.6 + phase[i]) * 0.02
-	var basis: Basis = Basis.looking_at(dir[i], Vector3.UP) * Basis(Vector3.UP, sway)
+	var basis: Basis = (Basis.looking_at(dir[i], Vector3.UP) * Basis(Vector3.UP, sway)).scaled(Vector3.ONE * school_size[school[i]])
 	var xf := Transform3D(basis, pos[i] + Vector3(0.0, bob, 0.0))
 	body_mm.set_instance_transform(i, xf)
 	eye_mm.set_instance_transform(2 * i, xf * Transform3D(Basis(), Vector3(0.08, 0.04, -0.5)))
 	eye_mm.set_instance_transform(2 * i + 1, xf * Transform3D(Basis(), Vector3(-0.08, 0.04, -0.5)))
+
+
+## Medusas: derivam devagar perto da superficie, sobem e descem e pulsam. Nao aparecem no mar frio.
+func _update_medusas(dt: float, me: Vector3) -> void:
+	for j in range(MEDUSAS):
+		if jact[j] == 0 or jpos[j].distance_to(me) > NEAR_MAX + 12.0:
+			_respawn_medusa(j, me)
+		if jact[j] == 0:
+			jelly_mm.set_instance_transform(j, Transform3D(Basis().scaled(Vector3.ZERO), Vector3.ZERO))
+			continue
+		jdir[j] = jdir[j].rotated(Vector3.UP, dt * sin(t * 0.25 + jphase[j]) * 0.6)
+		var np: Vector3 = jpos[j] + jdir[j] * 0.3 * dt
+		np.y = float(Gen.SEA) - 3.5 + sin(t * 0.9 + jphase[j]) * 1.2
+		if _wet(np.x, np.y, np.z):
+			jpos[j] = np
+		# pulsa: a sombrinha abre e fecha
+		var pulso: float = 1.0 + 0.12 * sin(t * 3.0 + jphase[j])
+		jelly_mm.set_instance_transform(j, Transform3D(Basis().scaled(Vector3(1.0, pulso * 0.7, 1.0)), jpos[j]))
+
+
+func _respawn_medusa(j: int, me: Vector3) -> void:
+	jact[j] = 0
+	for k in range(10):
+		var a: float = randf() * TAU
+		var r: float = randf_range(NEAR_MIN, NEAR_MAX)
+		var x: float = me.x + cos(a) * r
+		var z: float = me.z + sin(a) * r
+		var y: float = float(Gen.SEA) - 3.5
+		if Gen.sea_bio_at(x, z) == 2 or not _wet(x, y, z):
+			continue
+		jpos[j] = Vector3(x, y, z)
+		jdir[j] = Vector3(cos(a + 1.0), 0.0, sin(a + 1.0))
+		jphase[j] = randf() * TAU
+		jelly_mm.set_instance_color(j, MEDUSA_COLORS[randi() % MEDUSA_COLORS.size()])
+		jact[j] = 1
+		return
 
 
 func _wet(x: float, y: float, z: float) -> bool:
