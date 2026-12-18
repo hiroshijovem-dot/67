@@ -26,8 +26,9 @@ const FACE_UV := [
 	[[0, 0], [1, 0], [0, 1], [1, 1]],
 ]
 ## mar: cor rasa, cor funda e rugosidade por bioma (tropical, temperado, frio)
-static var SEA_SH: Array = [Color(0.42, 0.9, 0.92), Color(0.44, 0.82, 0.86), Color(0.66, 0.86, 0.9)]
-static var SEA_DP: Array = [Color(0.03, 0.3, 0.52), Color(0.08, 0.4, 0.6), Color(0.32, 0.5, 0.62)]
+## tropical: turquesa clara; temperado: verde-azulado (kelp); frio: aco escuro
+static var SEA_SH: Array = [Color(0.42, 0.92, 0.9), Color(0.3, 0.7, 0.62), Color(0.36, 0.5, 0.6)]
+static var SEA_DP: Array = [Color(0.03, 0.32, 0.5), Color(0.04, 0.3, 0.32), Color(0.05, 0.12, 0.24)]
 const SEA_ROUGH := [0.8, 1.0, 1.4]
 static var face_ao: Array = []
 ## tabelas por id de bloco (0..255): opaco e folhagem, iguais a Blk.is_opaque e Blk.is_foliage

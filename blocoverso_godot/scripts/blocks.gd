@@ -30,6 +30,8 @@ const GOLD_ORE := 26
 const DIAMOND_ORE := 27
 const CACTUS := 28
 const PINE := 29
+## gelo dos icebergs: branco em todas as faces (a neve de terreno tem terra embaixo)
+const GELO := 30
 
 
 static func name_of(id: int) -> String:
@@ -44,6 +46,7 @@ static func name_of(id: int) -> String:
 		WATER: return "Água"
 		BRICK: return "Tijolo"
 		SNOW: return "Neve"
+		GELO: return "Gelo"
 		GLASS: return "Vidro"
 		LAVA: return "Lava"
 		SANDW: return "Areia molhada"
@@ -77,6 +80,7 @@ static func tiles_of(id: int) -> Array:
 		WATER: return [9, 9, 9]
 		BRICK: return [10, 10, 10]
 		SNOW: return [11, 2, 12]
+		GELO: return [11, 11, 11]
 		GLASS: return [13, 13, 13]
 		LAVA: return [14, 14, 14]
 		SANDW: return [15, 15, 15]
