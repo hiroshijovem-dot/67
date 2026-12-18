@@ -44,6 +44,7 @@ var env_ref: Environment
 var under_rect: ColorRect
 var under: bool = false
 var was_in_water: bool = false
+var sea_sound: SeaSound
 
 
 func _ready() -> void:
@@ -71,6 +72,8 @@ func _ready() -> void:
 	add_child(hl)
 	_setup_hud()
 	_setup_fx()
+	sea_sound = SeaSound.new()
+	add_child(sea_sound)
 	_refresh_hotbar()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
@@ -453,7 +456,9 @@ func _water_fx(prev_vy: float) -> void:
 	# entrou na agua caindo: respingo na superficie, com forca pela velocidade da queda
 	var wet: bool = player.in_water
 	if wet and not was_in_water and prev_vy < -3.0:
-		_splash(player.x, float(Gen.SEA) + 1.0, player.z, clampf(-prev_vy / 10.0, 0.2, 1.0))
+		var forca: float = clampf(-prev_vy / 10.0, 0.2, 1.0)
+		_splash(player.x, float(Gen.SEA) + 1.0, player.z, forca)
+		sea_sound.play_splash(forca)
 	was_in_water = wet
 	# olho dentro do bloco de agua: tela azulada e nevoa mais perto
 	var eye_block: int = world.get_block(floori(player.x), floori(player.y + Player.EYE), floori(player.z))
@@ -461,6 +466,7 @@ func _water_fx(prev_vy: float) -> void:
 	if under_now != under:
 		under = under_now
 		under_rect.visible = under
+		sea_sound.set_under(under)
 		env_ref.fog_light_color = Color(0.1, 0.38, 0.55) if under else Color(0.53, 0.77, 1.0)
 		env_ref.fog_depth_begin = 5.0 if under else 40.0
 		env_ref.fog_depth_end = 26.0 if under else 90.0
