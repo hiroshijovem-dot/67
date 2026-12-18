@@ -51,13 +51,14 @@ void vertex() {
 void fragment() {
 	vec2 p = (wpos.xz + vec2(time * wind, time * wind * 0.4)) * scale;
 	float d = dens(p);
-	// sombra falsa: onde a densidade sobe na direcao do sol, a nuvem fica mais escura
-	float d_sun = dens(p + vec2(-0.05, 0.08));
-	float lit = clamp((d - d_sun) * 3.0 + 0.6, 0.0, 1.0);
 	float a = smoothstep(cover - softness * 0.5, cover + softness * 0.5, d);
+	// ceu limpo: descarta antes da sombra, que e a segunda densidade (metade do custo do pixel)
 	if (a < 0.01) {
 		discard;
 	}
+	// sombra falsa: onde a densidade sobe na direcao do sol, a nuvem fica mais escura
+	float d_sun = dens(p + vec2(-0.05, 0.08));
+	float lit = clamp((d - d_sun) * 3.0 + 0.6, 0.0, 1.0);
 	ALBEDO = mix(shade_color.rgb, cloud_color.rgb, lit);
 	ALPHA = a * 0.9;
 }
