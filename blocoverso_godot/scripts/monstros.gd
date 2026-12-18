@@ -364,15 +364,15 @@ func _def_zumbi() -> Array:
 	var olho := Color8(20, 18, 18)
 	var boca := Color8(40, 16, 16)
 	return [
-		{"nome": "perna", "tam": Vector3(4, 12, 4), "centro": Vector3(0, -6, 0), "papel": "perna", "cor": calca, "ruido": 0.03,
+		{"nome": "perna", "tam": Vector3(4, 12, 4), "centro": Vector3(0, -6, 0), "papel": "perna", "cor": calca, "ruido": 0.13,
 			"ops": [["frente", 0, 10, 4, 2, pe], ["tras", 0, 10, 4, 2, pe]],
 			"pivs": [Vector3(-2, 12, 0), Vector3(2, 12, 0)]},
-		{"nome": "corpo", "tam": Vector3(8, 12, 4), "centro": Vector3(0, 18, 0), "cor": camisa, "papel": "corpo", "ruido": 0.03,
+		{"nome": "corpo", "tam": Vector3(8, 12, 4), "centro": Vector3(0, 18, 0), "cor": camisa, "papel": "corpo", "ruido": 0.13,
 			"ops": [["frente", 2, 3, 4, 3, camisa_escura], ["frente", 0, 9, 2, 2, camisa_escura]]},
-		{"nome": "braco", "tam": Vector3(4, 12, 4), "centro": Vector3(0, -6, 0), "papel": "braco", "cor": pele, "ruido": 0.05,
+		{"nome": "braco", "tam": Vector3(4, 12, 4), "centro": Vector3(0, -6, 0), "papel": "braco", "cor": pele, "ruido": 0.13,
 			"ops": [["frente", 0, 3, 2, 3, mancha], ["frente", 2, 8, 2, 2, mancha]],
 			"pivs": [Vector3(-6, 22, 0), Vector3(6, 22, 0)]},
-		{"nome": "cabeca", "tam": Vector3(8, 8, 8), "centro": Vector3(0, 4, 0), "piv": Vector3(0, 24, 0), "cor": pele, "papel": "cabeca", "ruido": 0.05,
+		{"nome": "cabeca", "tam": Vector3(8, 8, 8), "centro": Vector3(0, 4, 0), "piv": Vector3(0, 24, 0), "cor": pele, "papel": "cabeca", "ruido": 0.13,
 			"ops": [["cima", 0, 0, 8, 8, mancha], ["frente", 0, 0, 3, 2, mancha], ["frente", 6, 5, 2, 2, mancha],
 				["frente", 1, 3, 2, 2, olho], ["frente", 5, 3, 2, 2, olho], ["frente", 2, 6, 4, 1, boca]]},
 	]
@@ -387,14 +387,14 @@ func _def_esqueleto() -> Array:
 	var buraco := Color8(18, 16, 14)
 	var juntas := [["frente", 0, 6, 2, 1, junta], ["direita", 0, 6, 2, 1, junta], ["esquerda", 0, 6, 2, 1, junta]]
 	return [
-		{"nome": "perna", "tam": Vector3(2, 12, 2), "centro": Vector3(0, -6, 0), "papel": "perna", "cor": osso, "ruido": 0.03,
+		{"nome": "perna", "tam": Vector3(2, 12, 2), "centro": Vector3(0, -6, 0), "papel": "perna", "cor": osso, "ruido": 0.13,
 			"ops": juntas, "pivs": [Vector3(-2, 12, 0), Vector3(2, 12, 0)]},
-		{"nome": "corpo", "tam": Vector3(8, 12, 4), "centro": Vector3(0, 18, 0), "cor": osso, "papel": "corpo", "ruido": 0.03,
+		{"nome": "corpo", "tam": Vector3(8, 12, 4), "centro": Vector3(0, 18, 0), "cor": osso, "papel": "corpo", "ruido": 0.13,
 			"ops": [["frente", 1, 3, 6, 1, vinco], ["frente", 1, 6, 6, 1, vinco], ["frente", 1, 9, 6, 1, vinco],
 				["frente", 0, 4, 1, 1, mancha], ["frente", 7, 7, 1, 1, mancha]]},
-		{"nome": "braco", "tam": Vector3(2, 12, 2), "centro": Vector3(0, -6, 0), "papel": "braco", "cor": osso, "ruido": 0.03,
+		{"nome": "braco", "tam": Vector3(2, 12, 2), "centro": Vector3(0, -6, 0), "papel": "braco", "cor": osso, "ruido": 0.13,
 			"ops": juntas, "pivs": [Vector3(-5, 22, 0), Vector3(5, 22, 0)]},
-		{"nome": "cabeca", "tam": Vector3(8, 8, 8), "centro": Vector3(0, 4, 0), "piv": Vector3(0, 24, 0), "cor": osso, "papel": "cabeca", "ruido": 0.03,
+		{"nome": "cabeca", "tam": Vector3(8, 8, 8), "centro": Vector3(0, 4, 0), "piv": Vector3(0, 24, 0), "cor": osso, "papel": "cabeca", "ruido": 0.13,
 			"ops": [["cima", 1, 1, 6, 4, mancha], ["cima", 3, 0, 2, 1, mancha],
 				["frente", 1, 3, 2, 2, buraco], ["frente", 5, 3, 2, 2, buraco], ["frente", 3, 5, 2, 1, buraco],
 				["frente", 1, 6, 6, 1, buraco], ["frente", 2, 6, 1, 1, osso], ["frente", 4, 6, 1, 1, osso]]},
@@ -409,12 +409,12 @@ func _def_aranha() -> Array:
 	var vermelho := Color8(214, 26, 26)
 	var dente := Color8(150, 150, 146)
 	return [
-		{"nome": "abdomen", "tam": Vector3(10, 8, 10), "centro": Vector3(0, 10, 5), "cor": corpo, "papel": "corpo", "ruido": 0.06,
+		{"nome": "abdomen", "tam": Vector3(10, 8, 10), "centro": Vector3(0, 10, 5), "cor": corpo, "papel": "corpo", "ruido": 0.13,
 			"ops": [["cima", 1, 1, 8, 4, mancha], ["cima", 2, 6, 4, 3, mancha]]},
-		{"nome": "cabeca", "tam": Vector3(8, 8, 8), "centro": Vector3(0, 0, -4), "piv": Vector3(0, 10, 0), "cor": corpo, "papel": "cabeca", "ruido": 0.06,
+		{"nome": "cabeca", "tam": Vector3(8, 8, 8), "centro": Vector3(0, 0, -4), "piv": Vector3(0, 10, 0), "cor": corpo, "papel": "cabeca", "ruido": 0.13,
 			"ops": [["frente", 1, 2, 2, 2, vermelho], ["frente", 5, 2, 2, 2, vermelho], ["frente", 3, 1, 2, 1, vermelho],
 				["frente", 2, 6, 1, 2, dente], ["frente", 5, 6, 1, 2, dente]]},
-		{"nome": "perna", "tam": Vector3(2, 10, 2), "centro": Vector3(0, -5, 0), "papel": "perna", "cor": perna, "ruido": 0.06,
+		{"nome": "perna", "tam": Vector3(2, 10, 2), "centro": Vector3(0, -5, 0), "papel": "perna", "cor": perna, "ruido": 0.13,
 			"pivs": [Vector3(-5, 10, -3), Vector3(-5, 10, -1), Vector3(-5, 10, 2), Vector3(-5, 10, 5),
 				Vector3(5, 10, -3), Vector3(5, 10, -1), Vector3(5, 10, 2), Vector3(5, 10, 5)]},
 	]
