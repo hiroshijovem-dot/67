@@ -34,17 +34,21 @@ static var bridge_cache: Dictionary = {}
 static var spawn_cache: Array = []
 static var spawn_seed: int = -1
 static var isle_cache: Dictionary = {}
+## Trava dos caches que a thread de geracao (World) e o quadro principal compartilham.
+static var cache_lock := Mutex.new()
 ## Modo de teste: uma ilha de areia no meio do mar (so areia e agua), para ajustar a agua.
 static var island: bool = false
 const ISLAND_R := 20.0
 
 
 static func reset_caches() -> void:
+	cache_lock.lock()
 	fav_cache.clear()
 	bridge_cache.clear()
 	spawn_cache = []
 	spawn_seed = -1
 	isle_cache.clear()
+	cache_lock.unlock()
 
 
 static func cidx(x: int, y: int, z: int) -> int:
@@ -71,15 +75,21 @@ static func coast_dist(x: float, z: float) -> float:
 ## Ilha da celula (i, j): [centro x, centro z, raio, semente da costa]. Vazio = mar aberto.
 static func _isle(i: int, j: int) -> Array:
 	var key: int = i * 100003 + j
-	if isle_cache.has(key):
-		return isle_cache[key]
+	cache_lock.lock()
+	var known: bool = isle_cache.has(key)
+	var hit = isle_cache.get(key)
+	cache_lock.unlock()
+	if known:
+		return hit
 	var isl: Array = []
 	if JsNoise.hash2(i * 7 + 3, j * 13 + 5) >= 0.25:
 		var cx: float = (float(i) + 0.2 + 0.6 * JsNoise.hash2(i * 11 + 1, j * 17 + 2)) * ARCH_CELL
 		var cz: float = (float(j) + 0.2 + 0.6 * JsNoise.hash2(i * 19 + 4, j * 23 + 6)) * ARCH_CELL
 		var rr: float = 32.0 + 48.0 * JsNoise.hash2(i * 29 + 8, j * 31 + 9)
 		isl = [cx, cz, rr, float(i * 1000 + j)]
+	cache_lock.lock()
 	isle_cache[key] = isl
+	cache_lock.unlock()
 	return isl
 
 
@@ -326,14 +336,20 @@ static func sea_bio_at(x: float, z: float) -> int:
 # ---------------------------------------------------------------- favelas
 static func favela_zone(zx: int, zz: int):
 	var k := Vector2i(zx, zz)
-	if fav_cache.has(k):
-		return fav_cache[k]
+	cache_lock.lock()
+	var known: bool = fav_cache.has(k)
+	var hit = fav_cache.get(k)
+	cache_lock.unlock()
+	if known:
+		return hit
 	var out = null
 	if JsNoise.hash2(zx * 37 + 11, zz * 53 + 7) < 0.8:
 		var sd: float = coast_dist(zx * FAV_Z + FAV_Z / 2, zz * FAV_Z + FAV_Z / 2)
 		if sd > FAV_BAND_LO - 30 and sd < FAV_BAND_HI + 30:
 			out = favela_lots(zx, zz)
+	cache_lock.lock()
 	fav_cache[k] = out
+	cache_lock.unlock()
 	return out
 
 
@@ -511,13 +527,19 @@ static func place_favelas(data: PackedByteArray, bx: int, bz: int) -> int:
 
 # ---------------------------------------------------------------- pontes
 static func river_bridge(bzn: int):
-	if bridge_cache.has(bzn):
-		return bridge_cache[bzn]
+	cache_lock.lock()
+	var known: bool = bridge_cache.has(bzn)
+	var hit = bridge_cache.get(bzn)
+	cache_lock.unlock()
+	if known:
+		return hit
 	var rx: int = JsNoise.jround(river_x(bzn))
 	var nb: Array = [height_at(rx - 13, bzn), height_at(rx + 13, bzn)]
 	var ok: bool = JsNoise.hash2(bzn * 3 + 1, 9) < 0.8 and height_at(rx, bzn) < SEA and absi(nb[0] - DECK) <= 8 and absi(nb[1] - DECK) <= 8 and coast_dist(rx, bzn) > 14.0
 	var v = {"rx": rx, "nb": nb} if ok else null
+	cache_lock.lock()
 	bridge_cache[bzn] = v
+	cache_lock.unlock()
 	return v
 
 

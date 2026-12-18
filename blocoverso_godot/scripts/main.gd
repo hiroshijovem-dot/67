@@ -74,9 +74,9 @@ func _ready() -> void:
 	world.mat_water.set_shader_parameter("sky_color", Color(0.53, 0.77, 1.0))
 	player = Player.new(world)
 	_spawn_player(3.0)
-	# gera o chunk do jogador antes do primeiro quadro (senao ele cai no vazio)
-	for i in range(3):
-		world.update(player.x, player.z, 2, 999, 999)
+	# gera os chunks em volta do jogador antes do primeiro quadro (senao ele cai no vazio)
+	world.load_now(player.x, player.z, 3)
+	world.update(player.x, player.z, 2, 999, 999)
 	hl = _make_highlight()
 	add_child(hl)
 	fish = Fishes.new(world)
@@ -154,6 +154,8 @@ func _spawn_player(dy: float) -> void:
 
 func _respawn() -> void:
 	_spawn_player(3.0)
+	# o ponto novo pode estar longe: carrega ja o que esta em volta, senao o jogador cai no vazio
+	world.load_now(player.x, player.z, 1)
 
 
 # ---------------------------------------------------------------- interface (estilo style.css)

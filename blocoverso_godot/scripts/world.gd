@@ -12,6 +12,15 @@ var mat_algae: StandardMaterial3D
 var mat_leaves: ShaderMaterial
 var mat_water: ShaderMaterial
 var edits_dirty: bool = false
+# geracao em segundo plano: uma thread so roda Gen.gen_chunk; chunks e malhas ficam no quadro principal
+var _mutex := Mutex.new()        # protege _queue e _done
+var _sem := Semaphore.new()      # um sinal por pedido na fila, e um para encerrar
+var _thread: Thread
+var _queue: Array = []           # pedidos [Vector2i, serial, edits do chunk]
+var _done: Array = []            # prontos [Vector2i, serial, ChunkData]
+var _asked: Dictionary = {}      # Vector2i -> serial do pedido valido (so o quadro principal mexe aqui)
+var _serial: int = 0
+var _quit: bool = false
 
 
 func _ready() -> void:
@@ -42,6 +51,8 @@ func _ready() -> void:
 	mat_water = ShaderMaterial.new()
 	mat_water.shader = load("res://shaders/water.gdshader")
 	_make_offsets(12)
+	_thread = Thread.new()
+	_thread.start(_gen_worker)
 
 
 func _make_offsets(rmax: int) -> void:
@@ -116,15 +127,19 @@ func _remesh(cx: int, cz: int) -> void:
 func update(px: float, pz: float, rd: int, max_gen: int, max_mesh: int) -> void:
 	var pcx: int = floori(px) >> 4
 	var pcz: int = floori(pz) >> 4
-	var gen_n: int = 0
+	_collect(pcx, pcz, rd)
+	_drop_far(pcx, pcz, rd)
+	var asked_n: int = 0
 	for o in offsets:
 		if absi(o.x) > rd + 1 or absi(o.y) > rd + 1:
 			continue
 		var k := Vector2i(pcx + o.x, pcz + o.y)
-		if chunks.has(k) or gen_n >= max_gen:
+		if chunks.has(k) or _asked.has(k):
 			continue
-		chunks[k] = Gen.gen_chunk(k.x, k.y, edits)
-		gen_n += 1
+		if asked_n >= max_gen:
+			break
+		_ask(k)
+		asked_n += 1
 	var mesh_n: int = 0
 	for o in offsets:
 		if mesh_n >= max_mesh:
@@ -145,6 +160,96 @@ func update(px: float, pz: float, rd: int, max_gen: int, max_mesh: int) -> void:
 			far.append(k3)
 	for k4 in far:
 		_unload(k4)
+
+
+## Gera na hora, no quadro principal, os chunks em volta do ponto, sem esperar a thread.
+## Usado no inicio e ao renascer: sem isso o jogador cairia no vazio.
+func load_now(px: float, pz: float, rd: int) -> void:
+	var pcx: int = floori(px) >> 4
+	var pcz: int = floori(pz) >> 4
+	for o in offsets:
+		if absi(o.x) > rd or absi(o.y) > rd:
+			continue
+		var k := Vector2i(pcx + o.x, pcz + o.y)
+		if chunks.has(k):
+			continue
+		_asked.erase(k)   # um pedido antigo desse chunk nao vale mais
+		chunks[k] = Gen.gen_chunk(k.x, k.y, edits)
+
+
+## Thread de geracao: so roda Gen.gen_chunk. Nao toca em chunks, edits nem em nos da cena.
+func _gen_worker() -> void:
+	while true:
+		_sem.wait()
+		_mutex.lock()
+		if _quit:
+			_mutex.unlock()
+			return
+		var job: Array = []
+		if not _queue.is_empty():
+			job = _queue.pop_front()
+		_mutex.unlock()
+		if job.is_empty():
+			continue   # pedido descartado enquanto esperava
+		var k: Vector2i = job[0]
+		var cd: ChunkData = Gen.gen_chunk(k.x, k.y, job[2])
+		_mutex.lock()
+		_done.append([k, job[1], cd])
+		_mutex.unlock()
+
+
+## Pede a thread o chunk k. Os edits do chunk vao como copia: o quadro principal segue mexendo neles.
+func _ask(k: Vector2i) -> void:
+	_serial += 1
+	_asked[k] = _serial
+	var key: String = str(k.x) + "," + str(k.y)
+	var one: Dictionary = {}
+	var e = edits.get(key)
+	if e != null:
+		one[key] = e.duplicate()
+	_mutex.lock()
+	_queue.append([k, _serial, one])
+	_mutex.unlock()
+	_sem.post()
+
+
+## Entrega os chunks que a thread terminou. Resultado de pedido que ja nao vale (serial diferente) e descartado.
+func _collect(pcx: int, pcz: int, rd: int) -> void:
+	_mutex.lock()
+	var got: Array = _done.duplicate()
+	_done.clear()
+	_mutex.unlock()
+	for item in got:
+		var k: Vector2i = item[0]
+		if _asked.get(k) != item[1]:
+			continue
+		_asked.erase(k)
+		if chunks.has(k) or absi(k.x - pcx) > rd + 3 or absi(k.y - pcz) > rd + 3:
+			continue
+		chunks[k] = item[2]
+
+
+## Tira da fila os pedidos que ja ficaram longe do jogador.
+func _drop_far(pcx: int, pcz: int, rd: int) -> void:
+	_mutex.lock()
+	var keep: Array = []
+	for job in _queue:
+		var k: Vector2i = job[0]
+		if absi(k.x - pcx) <= rd + 2 and absi(k.y - pcz) <= rd + 2:
+			keep.append(job)
+		elif _asked.get(k) == job[1]:
+			_asked.erase(k)
+	_queue = keep
+	_mutex.unlock()
+
+
+func _exit_tree() -> void:
+	_mutex.lock()
+	_quit = true
+	_mutex.unlock()
+	_sem.post()
+	if _thread != null and _thread.is_started():
+		_thread.wait_to_finish()
 
 
 func _has_neighbors(k: Vector2i) -> bool:
