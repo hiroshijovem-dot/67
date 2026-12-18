@@ -517,6 +517,7 @@ func _process(delta: float) -> void:
 	var dt: float = minf(0.1, delta)
 	var captured: bool = Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	var prev_vy: float = player.vy
+	player.clock = water_time
 	if captured:
 		var steps: int = maxi(1, ceili(dt * 60.0))
 		for i in range(steps):
@@ -530,7 +531,7 @@ func _process(delta: float) -> void:
 	fish.update(dt, player.x, player.y, player.z)
 	world.update(player.x, player.z, RD, 2, 2)
 	camera.position = Vector3(player.x, player.y + Player.EYE, player.z)
-	camera.rotation = Vector3(player.pitch, player.yaw, 0.0)
+	camera.rotation = Vector3(player.pitch, player.yaw, player.roll)
 	var dir: Vector3 = -camera.global_transform.basis.z
 	target = world.raycast(camera.global_position, dir, 6.0)
 	hl.visible = captured and not target.is_empty()
@@ -635,9 +636,8 @@ func _break() -> void:
 	if y <= 0:
 		return
 	var id: int = target["id"]
-	# bloco do fundo do mar vira agua, nao um buraco de ar debaixo d'agua
-	var fill: int = Blk.WATER if y <= Gen.SEA else Blk.AIR
-	world.set_block(target["x"], y, target["z"], fill)
+	# buraco vazio: debaixo do mar, a agua de cima ou dos lados escorre para dentro (World._flow_tick)
+	world.set_block(target["x"], y, target["z"], Blk.AIR)
 	_add_item(id, 1)
 	_refresh_hotbar()
 

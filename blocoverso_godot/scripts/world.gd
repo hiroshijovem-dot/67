@@ -111,13 +111,25 @@ func solid_at(x: int, y: int, z: int) -> bool:
 
 
 func set_block(x: int, y: int, z: int, id: int) -> void:
-	if y < 0 or y >= Gen.CH:
+	var keys := {}
+	if not _put(x, y, z, id, keys):
 		return
+	# buraco debaixo do mar: a agua de cima ou dos lados entra nele (ver _flow_tick)
+	if id == Blk.AIR and y <= Gen.SEA:
+		_enqueue(Vector3i(x, y, z), 0)
+	for k in keys:
+		_remesh(k.x, k.y)
+
+
+## Troca um bloco e guarda a edicao, sem refazer malhas. Junta em keys os chunks que mudaram.
+func _put(x: int, y: int, z: int, id: int, keys: Dictionary) -> bool:
+	if y < 0 or y >= Gen.CH:
+		return false
 	var cx: int = x >> 4
 	var cz: int = z >> 4
 	var cd: ChunkData = chunks.get(Vector2i(cx, cz))
 	if cd == null:
-		return
+		return false
 	var lx: int = x & 15
 	var lz: int = z & 15
 	var i: int = Gen.cidx(lx, y, lz)
@@ -129,15 +141,64 @@ func set_block(x: int, y: int, z: int, id: int) -> void:
 		edits[ek] = {}
 	edits[ek][i] = id
 	edits_dirty = true
-	_remesh(cx, cz)
+	keys[Vector2i(cx, cz)] = true
 	if lx == 0:
-		_remesh(cx - 1, cz)
+		keys[Vector2i(cx - 1, cz)] = true
 	if lx == 15:
-		_remesh(cx + 1, cz)
+		keys[Vector2i(cx + 1, cz)] = true
 	if lz == 0:
-		_remesh(cx, cz - 1)
+		keys[Vector2i(cx, cz - 1)] = true
 	if lz == 15:
-		_remesh(cx, cz + 1)
+		keys[Vector2i(cx, cz + 1)] = true
+	return true
+
+
+# ---------------------------------------------------------------- escoamento da agua
+const FLOW_TICK_MS := 100      # intervalo entre tiques de escoamento
+const FLOW_DELAY_MS := 250     # tempo entre uma camada de agua e a proxima
+const FLOW_MAX := 150          # celulas examinadas por tique (para nao pesar no quadro)
+var _flow: Array = []          # [Vector3i, instante em ms] celulas a examinar
+var _flow_last: int = 0
+
+
+func _enqueue(p: Vector3i, delay: int) -> void:
+	_flow.append([p, Time.get_ticks_msec() + delay])
+
+
+## A agua desce e se espalha para o ar vizinho, nunca para cima, e so ate o nivel do mar.
+## Um buraco (ar debaixo do mar) recebe agua se a agua de cima ou dos lados o toca.
+func _flow_tick() -> void:
+	var now: int = Time.get_ticks_msec()
+	var todo: Array = []
+	var keep: Array = []
+	for e in _flow:
+		if e[1] <= now and todo.size() < FLOW_MAX:
+			todo.append(e[0])
+		else:
+			keep.append(e)
+	_flow = keep
+	var keys := {}
+	for p in todo:
+		_examine(p, keys)
+	for k in keys:
+		_remesh(k.x, k.y)
+
+
+func _examine(p: Vector3i, keys: Dictionary) -> void:
+	var here: int = get_block(p.x, p.y, p.z)
+	if here == Blk.WATER:
+		for d in [Vector3i(0, -1, 0), Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]:
+			var q: Vector3i = p + d
+			if q.y < 0 or q.y > Gen.SEA:
+				continue
+			if get_block(q.x, q.y, q.z) == Blk.AIR and _put(q.x, q.y, q.z, Blk.WATER, keys):
+				_enqueue(q, FLOW_DELAY_MS)
+	elif here == Blk.AIR and p.y <= Gen.SEA:
+		for d in [Vector3i(0, 1, 0), Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]:
+			if get_block(p.x + d.x, p.y + d.y, p.z + d.z) == Blk.WATER:
+				if _put(p.x, p.y, p.z, Blk.WATER, keys):
+					_enqueue(p, FLOW_DELAY_MS)
+				return
 
 
 ## Refaz a malha de um chunk (em thread). Se ja havia um pedido, ele passa a valer menos: o novo ganha.
@@ -151,6 +212,10 @@ func _remesh(cx: int, cz: int) -> void:
 ## Gera chunks e malhas em volta do jogador e descarrega os que ficaram longe.
 ## max_gen: pedidos novos de terreno por quadro. max_mesh: pedidos novos de malha por quadro.
 func update(px: float, pz: float, rd: int, max_gen: int, max_mesh: int) -> void:
+	var now_ms: int = Time.get_ticks_msec()
+	if not _flow.is_empty() and now_ms - _flow_last >= FLOW_TICK_MS:
+		_flow_last = now_ms
+		_flow_tick()
 	var pcx: int = floori(px) >> 4
 	var pcz: int = floori(pz) >> 4
 	_collect(pcx, pcz, rd)

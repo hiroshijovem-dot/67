@@ -1,6 +1,8 @@
 class_name Player
 extends RefCounted
 ## Jogador: fisica e colisao de voxel, a mesma logica do physics() do game.js.
+## Na agua ele flutua na superficie que as ondas mexem (a mesma conta do shader water.gdshader)
+## e as ondas empurram o corpo.
 
 const PW := 0.3
 const PH := 1.8
@@ -21,6 +23,8 @@ var pitch: float = -0.12
 var on_ground: bool = false
 var fly: bool = false
 var in_water: bool = false
+var clock: float = 0.0     # tempo das ondas: o mesmo water_time do quadro principal
+var roll: float = 0.0      # inclinacao da camera na agua, acompanhando a onda
 
 
 func _init(w) -> void:
@@ -40,6 +44,79 @@ func collides(px: float, py: float, pz: float) -> bool:
 ## Degrau automatico: sobe 1 bloco ao andar contra uma borda baixa.
 func can_step(nx: float, nz: float) -> bool:
 	return on_ground and not fly and not in_water and not collides(nx, y + 1.0, nz)
+
+
+# ---------------------------------------------------------------- ondas (espelho do shader)
+
+static func _hash21(p: Vector2) -> float:
+	var s: float = sin(p.dot(Vector2(127.1, 311.7))) * 43758.5453
+	return s - floorf(s)
+
+
+static func _vnoise2(p: Vector2) -> float:
+	var i: Vector2 = p.floor()
+	var f: Vector2 = p - i
+	var ux: float = f.x * f.x * (3.0 - 2.0 * f.x)
+	var uy: float = f.y * f.y * (3.0 - 2.0 * f.y)
+	var a: float = _hash21(i)
+	var b: float = _hash21(i + Vector2(1.0, 0.0))
+	var c: float = _hash21(i + Vector2(0.0, 1.0))
+	var d: float = _hash21(i + Vector2(1.0, 1.0))
+	return lerpf(lerpf(a, b, ux), lerpf(c, d, ux), uy)
+
+
+## Altura do trem de ondas em (px, pz) no tempo t: a mesma conta de swell_h do shader.
+static func swell(px: float, pz: float, t: float, amp: float) -> float:
+	var p := Vector2(px, pz)
+	var d1 := Vector2(0.94, 0.34)
+	var d2 := Vector2(0.45, -0.89)
+	var wob: float = (_vnoise2(p * 0.12 + Vector2(t * 0.02, -t * 0.015)) - 0.5) * 2.6 + (_vnoise2(p * 0.33 + Vector2(-t * 0.03, 1.7)) - 0.5) * 0.7
+	var ph1: float = p.dot(d1) * 0.55 + wob - t * 0.9
+	var ph2: float = p.dot(d2) * 0.75 - t * 1.25
+	var u1: float = 0.5 + 0.5 * sin(ph1)
+	var u2: float = 0.5 + 0.5 * sin(ph2)
+	var along: float = p.dot(Vector2(-0.34, 0.94))
+	var seg: float = 0.45 + 0.9 * _vnoise2(Vector2(along * 0.16, t * 0.03 + 9.0))
+	return amp * (seg * (u1 * u1 * u1 - 0.25) + 0.4 * (u2 * u2 * u2 - 0.25))
+
+
+## Amplitude da onda no ponto: depende da profundidade da coluna de agua e do bioma (rugosidade).
+func wave_amp(px: float, pz: float) -> float:
+	var depth: int = 0
+	var bx: int = floori(px)
+	var bz: int = floori(pz)
+	while depth < 10 and world.get_block(bx, Gen.SEA - depth, bz) == Blk.WATER:
+		depth += 1
+	var dd: float = minf(1.0, float(depth) / 6.0)
+	var deep: float = 0.25 + 0.75 * dd
+	var rough: float = Mesher.SEA_ROUGH[Gen.sea_bio_at(bx, bz)]
+	return (0.45 + 0.55 * deep) * rough
+
+
+## Topo da coluna de agua em volta do jogador, sem onda. A malha abaixa a crista em 0.12,
+## entao com ar em cima o topo fica em k - 0.12 (k = primeiro bloco sem agua acima).
+func water_base(px: float, pz: float) -> float:
+	var bx: int = floori(px)
+	var bz: int = floori(pz)
+	var y0: int = floori(y + 0.5)
+	var k: int = y0
+	while k < y0 + 16 and world.get_block(bx, k, bz) == Blk.WATER:
+		k += 1
+	if k >= y0 + 16:
+		return float(k)
+	return float(k) - 0.12
+
+
+## Altura da superficie da agua em (px, pz): topo da coluna mais a onda (igual ao shader).
+func surface_y(px: float, pz: float, amp: float) -> float:
+	return water_base(px, pz) + swell(px, pz, clock, amp)
+
+
+## Inclinacao da superficie: a agua desce para o lado de menor altura.
+func _slope(px: float, pz: float, amp: float) -> Vector2:
+	var e: float = 0.25
+	var h0: float = swell(px, pz, clock, amp)
+	return Vector2((swell(px + e, pz, clock, amp) - h0) / e, (swell(px, pz + e, clock, amp) - h0) / e)
 
 
 ## Um passo de fisica. Devolve um evento (EV_*) para o jogo reagir.
@@ -72,19 +149,36 @@ func physics(dt: float) -> int:
 		speed = 20.0 if sprint else 11.0
 	else:
 		speed = 6.4 if sprint else 4.3
-	if in_water and not fly:
+	var swim: bool = in_water and not fly
+	var amp: float = 0.0
+	var sl := Vector2.ZERO
+	if swim:
 		speed *= 0.6
+		amp = wave_amp(x, z)
+		sl = _slope(x, z, amp)
+	var tgx: float = wx * speed
+	var tgz: float = wz * speed
+	if swim:
+		# as ondas empurram o corpo: descem a inclinacao da agua e levam na direcao em que andam
+		tgx += -sl.x * 0.5 + 0.15 * amp * 0.94
+		tgz += -sl.y * 0.5 + 0.15 * amp * 0.34
+	var roll_t: float = clampf(-sl.x * 0.05, -0.1, 0.1) if swim else 0.0
+	roll = lerpf(roll, roll_t, minf(1.0, dt * 3.0))
 	var k: float = minf(1.0, dt * (14.0 if (on_ground or fly or in_water) else 3.5))
-	vx += (wx * speed - vx) * k
-	vz += (wz * speed - vz) * k
+	vx += (tgx - vx) * k
+	vz += (tgz - vz) * k
 	if fly:
 		var ty: float = (1.0 if space else 0.0) - (1.0 if sprint else 0.0)
 		vy += (ty * 9.0 - vy) * minf(1.0, dt * 10.0)
-	elif in_water:
-		vy -= 9.0 * dt
+	elif swim:
+		# flutua: os olhos ficam logo acima da superficie; espaco sobe, shift mergulha
+		var aim: float = surface_y(x, z, amp) - 1.52
 		if space:
-			vy += 22.0 * dt
-		vy = clampf(vy, -3.0, 3.2)
+			aim += 1.2
+		if sprint:
+			aim -= 1.8
+		vy += ((aim - y) * 7.0 - vy * 2.5) * dt
+		vy = clampf(vy, -4.0, 4.0)
 	else:
 		vy -= 28.0 * dt
 		if vy < -40.0:
