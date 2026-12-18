@@ -6,6 +6,7 @@ const CS = 16, CH = 64, SEA = 22;
 const AIR = 0, GRASS = 1, DIRT = 2, STONE = 3, SAND = 4, LOG = 5, LEAVES = 6,
       PLANKS = 7, WATER = 8, BRICK = 9, SNOW = 10, GLASS = 11, LAVA = 12, SANDW = 13, LAMP = 14, MOONDUST = 15, MOONROCK = 16;
 const ALGA = 17, TBLUE = 18, TPINK = 19, TYELLOW = 20, TGREEN = 21;
+const COAL_ORE = 23, IRON_ORE = 25, GOLD_ORE = 26, DIAMOND_ORE = 27, CACTUS = 28, PINE = 29;
 
 // tiles do atlas: 0 grama-topo 1 grama-lado 2 terra 3 pedra 4 areia 5 tronco-lado
 // 6 tronco-topo 7 folhas 8 tabuas 9 agua 10 tijolo 11 neve-topo 12 neve-lado 13 vidro
@@ -32,8 +33,17 @@ const BLOCKS = {
   [TPINK]:   { name: 'Parede rosa', tiles: [20, 20, 20] },
   [TYELLOW]: { name: 'Parede amarela', tiles: [21, 21, 21] },
   [TGREEN]:  { name: 'Parede verde', tiles: [22, 22, 22] },
+  [COAL_ORE]: { name: 'Minério de carvão', tiles: [23, 23, 23] },
+  [IRON_ORE]: { name: 'Minério de ferro', tiles: [25, 25, 25] },
+  [GOLD_ORE]: { name: 'Minério de ouro', tiles: [26, 26, 26] },
+  [DIAMOND_ORE]: { name: 'Diamante', tiles: [27, 27, 27] },
+  [CACTUS]:  { name: 'Cacto', tiles: [29, 28, 28] },
+  [PINE]:    { name: 'Folhas de pinheiro', tiles: [30, 30, 30] },
 };
-const HOTBAR = [GRASS, DIRT, STONE, SAND, LOG, PLANKS, BRICK, GLASS, LEAVES, LAMP];
+let HOTBAR = [GRASS, DIRT, STONE, SAND, LOG, PLANKS, BRICK, GLASS, LEAVES, LAMP];
+// itens do inventario (ordem da grade); a barra de blocos e a copia do jogador
+const INV_ORDER = [GRASS, DIRT, STONE, SAND, SNOW, LOG, LEAVES, PINE, CACTUS, PLANKS, BRICK, GLASS, LAMP,
+  COAL_ORE, IRON_ORE, GOLD_ORE, DIAMOND_ORE, TBLUE, TPINK, TYELLOW, TGREEN, ALGA, MOONDUST, MOONROCK];
 const isOpaque = id => id !== AIR && id !== WATER && id !== GLASS && id !== ALGA;
 const isSolid = id => id !== AIR && id !== WATER && id !== LAVA && id !== ALGA;
 
@@ -50,6 +60,12 @@ const dimEdits = {
 let edits = dimEdits[DIM];
 const dimPos = (save && save.dimPos) || {};
 let saveDirty = false;
+if (save && Array.isArray(save.hot) && save.hot.length === HOTBAR.length && save.hot.every(id => BLOCKS[id])) HOTBAR = save.hot.slice();
+// inventario: quantidade de cada bloco; comeca com um estoque inicial (salvo depois)
+let inv = {};
+if (save && save.inv) { for (const k in save.inv) inv[+k] = save.inv[k]; }
+else for (const id of HOTBAR) inv[id] = 64;
+let invOpen = false;
 
 // ---------------------------------------------------------------- ruido
 function hash2(x, y) {
@@ -132,13 +148,45 @@ function heightAt(x, z) {
   if (rd < 9) { const t = Math.max(0, Math.min(1, (rd - 3.5) / 5)); h = (SEA - 3) + (h - (SEA - 3)) * t; }
   return Math.max(3, Math.min(CH - 4, Math.floor(h)));
 }
-function treeAt(x, z) { return hash2(x * 7 + 13, z * 7 + 91) < 0.0085; }
+function treeHash(x, z) { return hash2(x * 7 + 13, z * 7 + 91); }
+function treeAt(x, z) { return treeHash(x, z) < 0.0085; }
 function palmAt(x, z) { return hash2(x * 11 + 5, z * 13 + 71) < 0.014; }
-function surfaceBlock(h) {
+function surfaceBlock(h, bio) {
   if (h <= SEA + 3) return SAND;
-  if (h >= 50) return SNOW;
+  if (bio === BIO_DESERT) return SAND;
+  if (bio === BIO_SNOW || h >= 50) return SNOW;
   if (h >= 40) return STONE;
   return GRASS;
+}
+// biomas: clima por ruido de temperatura e umidade (a praia continua igual, em qualquer lugar)
+const BIO_PLAINS = 0, BIO_FOREST = 1, BIO_DESERT = 2, BIO_SNOW = 3;
+const BIO_NAME = ['Planície', 'Floresta', 'Deserto', 'Neve'];
+function biomeAt(x, z) {
+  if (coastDist(x, z) < 10) return BIO_PLAINS;
+  const t = fbm(x / 240 + 700, z / 240 + 700, 3), u = fbm(x / 210 + 1300, z / 210 + 1300, 3);
+  if (t < -0.3) return BIO_SNOW;
+  if (t > 0.16 && u < 0) return BIO_DESERT;
+  if (u > 0.1) return BIO_FOREST;
+  return BIO_PLAINS;
+}
+// chance de uma arvore nascer em cada bioma (o deserto nao tem arvores)
+const TREE_CHANCE = [0.0085, 0.05, 0, 0.012];
+// minerios: veios pequenos dentro da pedra (carvao e comum; diamante so bem fundo)
+const ORES = [[COAL_ORE, 0.5, 2, 58, 2.1], [IRON_ORE, 0.38, 2, 40, 1.9], [GOLD_ORE, 0.16, 2, 22, 1.6], [DIAMOND_ORE, 0.07, 2, 12, 1.3]];
+const ORE_CELL = 8;
+function oreAt(x, y, z) {
+  const cx = Math.floor(x / ORE_CELL), cy = Math.floor(y / ORE_CELL), cz = Math.floor(z / ORE_CELL);
+  for (let k = 0; k < ORES.length; k++) {
+    const o = ORES[k];
+    if (y < o[2] || y > o[3]) continue;
+    if (hash2(cx * 131 + k * 7 + cy * 17, cz * 151 + k * 3 + 9) >= o[1]) continue;   // esta celula tem veio?
+    const ox = cx * ORE_CELL + 1 + hash2(cx * 41 + k, cz * 37 + cy) * (ORE_CELL - 2);
+    const oy = cy * ORE_CELL + 1 + hash2(cx * 43 + cy + k * 3, cz * 47 + 7) * (ORE_CELL - 2);
+    const oz = cz * ORE_CELL + 1 + hash2(cx * 53 + 5, cz * 59 + cy * 2 + k) * (ORE_CELL - 2);
+    const dx = x - ox, dy = (y - oy) * 1.2, dz = z - oz;
+    if (dx * dx + dy * dy + dz * dz < o[4] * o[4]) return o[0];
+  }
+  return 0;
 }
 
 // ---------------------------------------------------------------- atlas de texturas (pixel art gerada)
@@ -248,6 +296,28 @@ const sh = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
   paint(20, plaster([232, 120, 164]));
   paint(21, plaster([242, 204, 74]));
   paint(22, plaster([96, 178, 102]));
+  // minerios: pedra com pintas coloridas em grupos pequenos
+  const ore = (dotC) => (x, y, r) => {
+    const c = jit([126, 126, 132], r, 12);
+    const cluster = hash2((x >> 1) * 7 + 11, (y >> 1) * 5 + 3) > 0.7 && r() < 0.8;
+    return cluster ? jit(dotC, r, 14) : c;
+  };
+  paint(23, ore([34, 34, 40]));
+  paint(25, ore([206, 160, 120]));
+  paint(26, ore([250, 206, 60]));
+  paint(27, ore([110, 232, 236]));
+  // cacto: lados verdes com nervuras e espinhos claros; topo mais claro
+  paint(28, (x, y, r) => {
+    if ((x === 0 || x === 15 || y % 5 === 2) && r() < 0.2) return [235, 235, 215];
+    const rib = x % 4 === 1 ? 1.12 : (x % 4 === 2 ? 1.0 : 0.86);
+    return sh(jit([62, 134, 60], r, 10), rib);
+  });
+  paint(29, (x, y, r) => {
+    const d = Math.hypot(x - 7.5, y - 7.5);
+    return d > 6 ? sh(jit([48, 110, 48], r, 8), 0.8) : jit([84, 160, 70], r, 10);
+  });
+  // folhas de pinheiro: verde escuro com pontinhos de neve
+  paint(30, (x, y, r) => (r() < 0.12 ? jit([226, 236, 242], r, 6) : sh(jit([30, 78, 66], r, 14), r() < 0.5 ? 0.85 : 1.05)));
   // alga: fios verdes com fundo transparente
   paint(24, (x, y, r) => {
     const onStalk = x === 3 || x === 8 || x === 12;
@@ -285,7 +355,7 @@ scene.background = new THREE.Color(0x87c5ff);
 
 const matOpaque = new THREE.MeshLambertMaterial({ map: atlasTex, vertexColors: true });
 const matTrans = new THREE.MeshLambertMaterial({ map: atlasTex, vertexColors: true, transparent: true, depthWrite: false });
-const waterU = { uTime: { value: 0 }, uT: { value: new THREE.Vector4((9 % ACOLS) / ACOLS, 1 - (Math.floor(9 / ACOLS) + 1) / AROWS, 1 / ACOLS, 1 / AROWS) } };
+const waterU = { uWind: { value: 0 }, uTime: { value: 0 }, uT: { value: new THREE.Vector4((9 % ACOLS) / ACOLS, 1 - (Math.floor(9 / ACOLS) + 1) / AROWS, 1 / ACOLS, 1 / AROWS) } };
 const matWater = new THREE.MeshLambertMaterial({ map: atlasTex, vertexColors: true, transparent: true, opacity: 0.84, depthWrite: false });
 matWater.onBeforeCompile = sh => {
   sh.uniforms.uTime = waterU.uTime; sh.uniforms.uT = waterU.uT;
@@ -315,10 +385,11 @@ matWater.onBeforeCompile = sh => {
 const matAlga = new THREE.MeshLambertMaterial({ map: atlasTex, vertexColors: true, side: THREE.DoubleSide, alphaTest: 0.5 });
 matAlga.onBeforeCompile = sh => {
   sh.uniforms.uTime = waterU.uTime;
-  sh.vertexShader = 'uniform float uTime;\nattribute float foam;\n' + sh.vertexShader.replace('#include <begin_vertex>', `
+  sh.uniforms.uWind = waterU.uWind;
+  sh.vertexShader = 'uniform float uTime;\nuniform float uWind;\nattribute float foam;\n' + sh.vertexShader.replace('#include <begin_vertex>', `
     vec3 transformed = vec3(position);
-    transformed.x += foam * 0.05 * sin(uTime * 1.6 + position.x * 2.3 + position.z * 1.7);
-    transformed.z += foam * 0.04 * cos(uTime * 1.25 + position.z * 2.1);`);
+    transformed.x += foam * (0.05 + 0.1 * uWind) * sin(uTime * 1.6 + position.x * 2.3 + position.z * 1.7);
+    transformed.z += foam * (0.04 + 0.08 * uWind) * cos(uTime * 1.25 + position.z * 2.1);`);
 };
 
 // ceu: sol, lua, estrelas
@@ -381,9 +452,12 @@ function genChunk(cx, cz) {
   const data = new Uint8Array(CS * CH * CS);
   const bx = cx * CS, bz = cz * CS;
   let maxY = 0;
+  const bioArr = new Uint8Array(CS * CS);
   for (let z = 0; z < CS; z++) for (let x = 0; x < CS; x++) {
     const h = heightAt(bx + x, bz + z);
-    const top = surfaceBlock(h);
+    const bio = biomeAt(bx + x, bz + z);
+    bioArr[z * CS + x] = bio;
+    const top = surfaceBlock(h, bio);
     for (let y = 0; y <= h; y++) {
       let id = STONE;
       if (y === h) id = (top === SAND && h <= SEA + 1) ? SANDW : top;
@@ -391,6 +465,8 @@ function genChunk(cx, cz) {
       data[cidx(x, y, z)] = id;
     }
     for (let y = 3; y <= h - 3; y++) if (isCave(bx + x, y, bz + z)) data[cidx(x, y, z)] = y <= LAVA_Y ? LAVA : AIR;
+    // minerios dentro da pedra (abaixo do chao e acima do fundo)
+    for (let y = 3; y <= Math.min(60, h - 4); y++) { const i = cidx(x, y, z); if (data[i] === STONE) { const o = oreAt(bx + x, y, bz + z); if (o) data[i] = o; } }
     for (let y = h + 1; y <= SEA; y++) data[cidx(x, y, z)] = WATER;
     // algas no fundo: manchas de plantas presas na areia
     if (h < SEA - 1 && vnoise((bx + x) * 0.09 + 300, (bz + z) * 0.09 + 300) > 0.52 && hash2(bx + x + 911, bz + z + 37) < 0.45) {
@@ -401,10 +477,13 @@ function genChunk(cx, cz) {
   }
   // arvores (deterministicas, atravessam bordas de chunk)
   for (let tz = bz - 2; tz < bz + CS + 2; tz++) for (let tx = bx - 2; tx < bx + CS + 2; tx++) {
-    if (!treeAt(tx, tz)) continue;
+    if (treeHash(tx, tz) >= 0.05) continue;
+    const tbio = biomeAt(tx, tz);
+    if (!(treeHash(tx, tz) < TREE_CHANCE[tbio])) continue;
     const gh = heightAt(tx, tz);
-    if (surfaceBlock(gh) !== GRASS) continue;
-    const th = 4 + Math.floor(hash2(tx, tz + 5) * 2);
+    if (surfaceBlock(gh, tbio) !== (tbio === BIO_SNOW ? SNOW : GRASS)) continue;
+    const pine = tbio === BIO_SNOW;
+    const th = (pine ? 6 : tbio === BIO_FOREST ? 5 : 4) + Math.floor(hash2(tx, tz + 5) * 2);
     const set = (x, y, z, id, force) => {
       const lx = x - bx, lz = z - bz;
       if (lx < 0 || lx >= CS || lz < 0 || lz >= CS || y >= CH) return;
@@ -412,6 +491,17 @@ function genChunk(cx, cz) {
       if (force || data[i] === AIR) { data[i] = id; if (y > maxY) maxY = y; }
     };
     for (let y = gh + 1; y <= gh + th; y++) set(tx, y, tz, LOG, true);
+    if (pine) {   // pinheiro: copa em camadas que afunilam ate o topo
+      for (let ly = gh + th + 1; ly >= gh + 2; ly--) {
+        const k = gh + th + 1 - ly;
+        const r = k === 0 ? 0 : Math.min(3, 1 + Math.floor((k - 1) / 2));
+        for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) === r && Math.abs(dz) === r && r > 1 && hash2(tx + dx * 31, tz + dz * 17 + ly) < 0.5) continue;
+          set(tx + dx, ly, tz + dz, PINE, false);
+        }
+      }
+      continue;
+    }
     for (let ly = gh + th - 2; ly <= gh + th + 1; ly++) {
       const r = ly >= gh + th ? 1 : 2;
       for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
@@ -420,6 +510,15 @@ function genChunk(cx, cz) {
         set(tx + dx, ly, tz + dz, LEAVES, false);
       }
     }
+  }
+  // cactos no deserto: colunas verdes de 2 a 4 blocos sobre a areia seca
+  for (let tz = bz; tz < bz + CS; tz++) for (let tx = bx; tx < bx + CS; tx++) {
+    if (hash2(tx * 5 + 3, tz * 9 + 1) > 0.012 || bioArr[(tz - bz) * CS + (tx - bx)] !== BIO_DESERT) continue;
+    const gh = heightAt(tx, tz);
+    if (gh < SEA + 4) continue;
+    const hc = 2 + Math.floor(hash2(tx + 7, tz + 2) * 3);
+    for (let y = gh + 1; y <= gh + hc; y++) data[cidx(tx - bx, y, tz - bz)] = CACTUS;
+    maxY = Math.max(maxY, gh + hc);
   }
   // palmeiras nas praias (copa se estende ate 4 blocos, entao olha uma margem maior)
   for (let tz = bz - 6; tz < bz + CS + 6; tz++) for (let tx = bx - 6; tx < bx + CS + 6; tx++) {
@@ -445,7 +544,7 @@ function genChunk(cx, cz) {
   // edicoes do jogador
   const e = edits[key(cx, cz)];
   if (e) for (const k in e) { const i = +k; data[i] = e[k]; const y = Math.floor(i / (CS * CS)); if (e[k] && y > maxY) maxY = y; }
-  const ch = { cx, cz, data, maxY, mesh: null, tmesh: null, wmesh: null, meshed: false };
+  const ch = { cx, cz, data, maxY, bio: bioArr, mesh: null, tmesh: null, wmesh: null, meshed: false };
   chunks.set(key(cx, cz), ch);
   return ch;
 }
@@ -775,6 +874,7 @@ function buildMesh(ch) {
         else {
           const c = f.sh * AOB[ao];
           let tr = 1, tg = 1, tb = 1;
+          if (id === GRASS && f.slot === 0 && ch.bio && ch.bio[z * CS + x] === BIO_FOREST) { tr = 0.72; tg = 0.94; tb = 0.7; }
           if (id === SAND || id === SANDW) {
             const t = Math.min(1, wetOf(x, z) / 6), sm = t * t * (3 - 2 * t);
             tr = 0.42 + 0.61 * sm; tg = 0.38 + 0.62 * sm; tb = 0.32 + 0.5 * sm;
@@ -905,21 +1005,25 @@ function findSpawn() {
   // nasce na praia: anda do centro do continente ate a costa, numa direcao sorteada pela semente
   let v = null;
   const ang0 = (SEED % 6283) / 1000, dxA = Math.cos(ang0), dzA = Math.sin(ang0);
-  for (let r = 0; r < 900 && !v; r++) {
-    const x = Math.round(dxA * r), z = Math.round(dzA * r);
-    if (coastDist(x, z) > 2.5) continue;
-    const h = heightAt(x, z);
-    if (h < SEA + 1) continue;
-    let best = null;
-    for (let k = 0; k < 16; k++) {
-      const aa = k * Math.PI / 8, cx = Math.cos(aa), cz = Math.sin(aa);
-      for (let dd = 1; dd <= 14; dd++) {
-        if (heightAt(Math.round(x + cx * dd), Math.round(z + cz * dd)) < SEA) { if (!best || dd < best.d) best = { d: dd, dx: cx, dz: cz }; break; }
+  // procura a praia a 6 blocos da costa; se o ruido deixar a areia baixa demais, tenta mais para dentro
+  for (const band of [6, 9, 14]) {
+    for (let r = 0; r < 900 && !v; r++) {
+      const x = Math.round(dxA * r), z = Math.round(dzA * r);
+      if (coastDist(x, z) > band) continue;
+      const h = heightAt(x, z);
+      if (h < SEA + 1) continue;
+      let best = null;
+      for (let k = 0; k < 16; k++) {
+        const aa = k * Math.PI / 8, cx = Math.cos(aa), cz = Math.sin(aa);
+        for (let dd = 1; dd <= 14; dd++) {
+          if (heightAt(Math.round(x + cx * dd), Math.round(z + cz * dd)) < SEA) { if (!best || dd < best.d) best = { d: dd, dx: cx, dz: cz }; break; }
+        }
       }
+      if (best) v = [x, h, z, Math.atan2(-best.dx, -best.dz)];
     }
-    if (best) v = [x, h, z, Math.atan2(-best.dx, -best.dz)];
+    if (v) break;
   }
-  if (!v) v = [0, Math.max(heightAt(0, 0), SEA), 0];
+  if (!v) v = [0, Math.max(heightAt(0, 0), SEA), 0, 0];
   spawnCache = { seed: SEED, v };
   return v;
 }
@@ -946,6 +1050,7 @@ function physics(dt) {
   const k = Math.min(1, dt * (p.onGround || p.fly || p.inWater ? 14 : 3.5));
   p.vx += (wx * speed - p.vx) * k;
   p.vz += (wz * speed - p.vz) * k;
+  if (!p.fly && !p.inWater && weather.wind > 0.05) { p.vx += weather.dirX * weather.wind * 2.4 * dt; p.vz += weather.dirZ * weather.wind * 2.4 * dt; }
   if (p.fly) {
     const ty = (keys.Space ? 1 : 0) - ((keys.ShiftLeft || keys.ShiftRight) ? 1 : 0);
     p.vy += (ty * 9 - p.vy) * Math.min(1, dt * 10);
@@ -1159,26 +1264,72 @@ function iconFor(id) {
   face(tl[2], [k, -0.5 * k, 0, k, 20, 20], 0.34);
   return c;
 }
-HOTBAR.forEach((id, i) => {
-  const s = document.createElement('div'); s.className = 'slot';
-  s.appendChild(iconFor(id));
-  const n = document.createElement('i'); n.textContent = i + 1; s.appendChild(n);
-  s.addEventListener('mousedown', e => { e.stopPropagation(); selectSlot(i); });
-  hotbarEl.appendChild(s);
-});
+const invEl = document.getElementById('inv'), invGrid = document.getElementById('invgrid');
+function invCount(id) { return inv[id] || 0; }
+function refreshHotbar() {
+  hotbarEl.innerHTML = '';
+  HOTBAR.forEach((id, i) => {
+    const s = document.createElement('div');
+    s.className = 'slot' + (i === selected ? ' sel' : '') + (invCount(id) ? '' : ' empty');
+    s.appendChild(iconFor(id));
+    const n = document.createElement('i'); n.textContent = i + 1; s.appendChild(n);
+    const c = document.createElement('b'); c.textContent = invCount(id); s.appendChild(c);
+    s.addEventListener('mousedown', e => { e.stopPropagation(); selectSlot(i); });
+    hotbarEl.appendChild(s);
+  });
+}
+function updateCounts() {
+  [...hotbarEl.children].forEach((el, j) => {
+    const n = invCount(HOTBAR[j]);
+    el.querySelector('b').textContent = n;
+    el.classList.toggle('empty', n === 0);
+  });
+}
 function selectSlot(i) {
   selected = (i + HOTBAR.length) % HOTBAR.length;
   [...hotbarEl.children].forEach((el, j) => el.classList.toggle('sel', j === selected));
-  nameEl.textContent = BLOCKS[HOTBAR[selected]].name;
+  nameEl.textContent = BLOCKS[HOTBAR[selected]].name + ' (' + invCount(HOTBAR[selected]) + ')';
   nameEl.style.opacity = 1; nameTimer = 1.6;
 }
+function invChanged() { saveDirty = true; updateCounts(); if (invOpen) refreshGrid(); }
+function addItem(id, n) { inv[id] = Math.min(999, invCount(id) + (n || 1)); invChanged(); }
+function takeItem(id) { if (invCount(id) < 1) return false; inv[id]--; invChanged(); return true; }
+function refreshGrid() {
+  invGrid.innerHTML = '';
+  const ids = new Set(INV_ORDER);
+  for (const k in inv) if (inv[k] > 0) ids.add(+k);
+  for (const id of ids) {
+    if (!BLOCKS[id]) continue;
+    const n = invCount(id), s = document.createElement('div');
+    s.className = 'islot' + (n ? '' : ' empty');
+    s.title = BLOCKS[id].name + (n ? ' · ' + n : ' · esgotado');
+    s.appendChild(iconFor(id));
+    const c = document.createElement('b'); c.textContent = n; s.appendChild(c);
+    s.addEventListener('click', () => { HOTBAR[selected] = id; saveDirty = true; refreshHotbar(); selectSlot(selected); refreshGrid(); });
+    invGrid.appendChild(s);
+  }
+  document.getElementById('invslot').textContent = selected + 1;
+}
+function openInv() {
+  if (!playing || invOpen) return;
+  invOpen = true; refreshGrid(); invEl.style.display = 'flex'; hl.visible = false;
+  for (const k in keys) keys[k] = false;
+  if (document.pointerLockElement) document.exitPointerLock();
+}
+function closeInv(relock) {
+  if (!invOpen) return;
+  invOpen = false; invEl.style.display = 'none';
+  if (relock && playing && !fallback) { try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => { fallback = true; }); } catch (e) { fallback = true; } }
+}
+document.getElementById('invclose').addEventListener('click', () => closeInv(true));
+refreshHotbar();
 selectSlot(0);
 
 // ---------------------------------------------------------------- entrada
 const overlay = document.getElementById('overlay');
 const loadingEl = document.getElementById('loading');
 let locked = false, fallback = false, playing = false;
-const active = () => playing && (locked || fallback) && !cs.on;
+const active = () => playing && (locked || fallback) && !cs.on && !invOpen;
 
 function setPlaying(on) {
   playing = on;
@@ -1199,7 +1350,7 @@ function startPlay() {
 document.getElementById('play').addEventListener('click', startPlay);
 document.addEventListener('pointerlockchange', () => {
   locked = document.pointerLockElement === canvas;
-  if (cs.on || cs.starting) return;
+  if (cs.on || cs.starting || invOpen) return;
   if (locked) fallback = false;
   else if (playing && !fallback) setPlaying(false);
 });
@@ -1219,6 +1370,11 @@ document.getElementById('newworld').addEventListener('click', () => {
 
 document.addEventListener('keydown', e => {
   if (cs.on) { if (['Space', 'Enter', 'Escape'].includes(e.code)) { e.preventDefault(); skipCutscene(); } return; }
+  if (invOpen) {
+    if (e.code === 'KeyE') { e.preventDefault(); closeInv(true); }
+    else if (e.code === 'Escape') { e.preventDefault(); closeInv(false); setPlaying(false); }
+    return;
+  }
   if (e.code === 'Escape' && fallback && playing) { setPlaying(false); return; }
   if (!active()) return;
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault();
@@ -1230,6 +1386,8 @@ document.addEventListener('keydown', e => {
     lastSpace = now;
   }
   if (e.code === 'KeyF') { player.fly = !player.fly; player.vy = 0; }
+  if (e.code === 'KeyE') { openInv(); return; }
+  if (e.code === 'KeyG') { cycleWeather(); return; }
   if (e.code === 'KeyM') { settings.sound = muted; applySettings(true); }
   if (e.code === 'KeyB' && DIM === 'moon') { switchDim('earth'); nameEl.textContent = 'De volta à Terra!'; nameEl.style.opacity = 1; nameTimer = 2.4; }
   if (e.code.startsWith('Digit')) { const n = +e.code.slice(5); if (n >= 0 && n <= 9) selectSlot(n === 0 ? 9 : n - 1); }
@@ -1266,6 +1424,9 @@ const TIPS = [
   'Coloque um bloco sobre a lava para esfriá-la.',
   'Segure o clique para quebrar ou construir sem parar.',
   'Os Sombrinhos só vivem no escuro das cavernas.',
+  'Aperte E para abrir o inventário. Quebrar blocos enche, colocar gasta.',
+  'Aperte G para mudar o clima: chuva, vento e tempestade.',
+  'Diamantes ficam bem fundo, perto do fundo das cavernas.',
 ];
 byId('menuearth').addEventListener('click', () => { switchDim('earth'); startPlay(); });
 let hasPlayed = !!save;
@@ -1318,6 +1479,7 @@ function doBreak() {
   const { x, y, z, id } = target;
   if (y <= 0) return;
   setBlock(x, y, z, AIR);
+  addItem(id);
   spawnParticles(x, y, z, id);
   sfx('break');
 }
@@ -1329,13 +1491,16 @@ function doPlace() {
   const p = player;
   // nao colocar dentro do proprio corpo
   if (x + 1 > p.x - PW && x < p.x + PW && z + 1 > p.z - PW && z < p.z + PW && y + 1 > p.y && y < p.y + PH) return;
-  setBlock(x, y, z, HOTBAR[selected]);
+  const id = HOTBAR[selected];
+  if (!takeItem(id)) { nameEl.textContent = 'Sem ' + BLOCKS[id].name + ' no inventário'; nameEl.style.opacity = 1; nameTimer = 1.8; return; }
+  setBlock(x, y, z, id);
   sfx('place');
 }
 function doPick() {
   if (!target) return;
   const i = HOTBAR.indexOf(target.id);
   if (i >= 0) selectSlot(i);
+  else { HOTBAR[selected] = target.id; saveDirty = true; refreshHotbar(); selectSlot(selected); }
 }
 
 // ---------------------------------------------------------------- ciclo dia/noite
@@ -1375,16 +1540,17 @@ function updateSky(dt) {
   skyCol.copy(cNight).lerp(cDay, day);
   const dusk = Math.max(0, 1 - Math.abs(elev) / 0.3) * 0.65;
   skyCol.lerp(cDusk, dusk);
+  skyCol.lerp(cStorm, weather.rain * 0.5);
   if (underwater) skyCol.setRGB(0.1, 0.3, 0.62).multiplyScalar(0.25 + 0.75 * day);
   const spaceF = Math.max(0, Math.min(1, (player.y - 110) / 420));
   if (spaceF > 0) skyCol.lerp(cSpace, spaceF);
   scene.background.copy(skyCol);
   scene.fog.color.copy(skyCol);
-  ambient.intensity = 0.3 + 0.42 * day;
+  ambient.intensity = (0.3 + 0.42 * day) * (1 - 0.22 * weather.rain);
   ambient.color.setRGB(0.85 + 0.15 * day, 0.9 + 0.1 * day, 1);
   const moonUp = elev < 0;
   sunLight.position.copy(sunDir); if (moonUp) sunLight.position.negate();
-  sunLight.intensity = moonUp ? 0.18 * (1 - day) : 0.25 + 0.55 * day;
+  sunLight.intensity = (moonUp ? 0.18 * (1 - day) : 0.25 + 0.55 * day) * (1 - 0.45 * weather.rain);
   sunLight.color.set(moonUp ? 0x8fa2ff : 0xffffff).lerp(cDusk, dusk * 0.5);
   sky.position.copy(camera.position);
   sunMesh.position.copy(sunDir).multiplyScalar(300); sunMesh.lookAt(camera.position);
@@ -1400,7 +1566,7 @@ function saveNow() {
   if (!saveDirty) return;
   try {
     dimPos[DIM] = { x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch };
-    localStorage.setItem(SAVE_KEY, JSON.stringify({ seed: SEED, dim: DIM, dimEdits, dimPos, t: timeOfDay }));
+    localStorage.setItem(SAVE_KEY, JSON.stringify({ seed: SEED, dim: DIM, dimEdits, dimPos, t: timeOfDay, inv, hot: HOTBAR }));
     saveDirty = false;
   } catch (e) { /* armazenamento indisponivel */ }
 }
@@ -1826,7 +1992,7 @@ const cloudCol = new THREE.Color(), cloudNight = new THREE.Color(0x2b3452);
 function updateClouds(dt) {
   if (DIM !== 'earth') { if (cloudMesh) cloudMesh.visible = false; return; }
   if (cloudMesh) cloudMesh.visible = true;
-  cloudWind += dt * 1.6;
+  cloudWind += dt * (1.6 + 3.2 * weather.wind);
   const wCell = Math.floor(cloudWind / CLOUD_CELL), frac = cloudWind - wCell * CLOUD_CELL;
   const pi = Math.floor((player.x - frac) / CLOUD_CELL), pj = Math.floor(player.z / CLOUD_CELL);
   const k = pi + ',' + pj + ',' + wCell;
@@ -1834,10 +2000,96 @@ function updateClouds(dt) {
   cloudMesh.position.x = frac;
   const day = THREE.MathUtils.smoothstep(sunDir.y, -0.12, 0.22);
   const dusk = Math.max(0, 1 - Math.abs(sunDir.y) / 0.3) * 0.45;
-  cloudCol.copy(cloudNight).lerp(tmpCloudDay, day).lerp(cDusk, dusk);
+  cloudCol.copy(cloudNight).lerp(tmpCloudDay, day).lerp(cDusk, dusk).lerp(cStormCloud, weather.rain * 0.6);
   cloudMat.color.copy(cloudCol);
 }
 const tmpCloudDay = new THREE.Color(0xffffff);
+
+// ---------------------------------------------------------------- clima: chuva, vento e folhas voando
+const WEATHERS = [
+  { name: 'Céu limpo', rain: 0, wind: 0.15 },
+  { name: 'Chuva fraca', rain: 0.4, wind: 0.25 },
+  { name: 'Chuva forte', rain: 1, wind: 0.55 },
+  { name: 'Vento fraco', rain: 0, wind: 0.5 },
+  { name: 'Vento forte', rain: 0, wind: 1 },
+  { name: 'Tempestade', rain: 1, wind: 1 },
+];
+const weather = { idx: 0, rain: 0, wind: 0.15, timer: 90, dirX: 0.96, dirZ: 0.28 };
+const cStorm = new THREE.Color(0x5d6670), cStormCloud = new THREE.Color(0x6a7180);
+function setWeather(i, announce) {
+  weather.idx = ((i % WEATHERS.length) + WEATHERS.length) % WEATHERS.length;
+  weather.timer = 70 + Math.random() * 70;
+  if (announce) { nameEl.textContent = WEATHERS[weather.idx].name; nameEl.style.opacity = 1; nameTimer = 2.2; }
+}
+function cycleWeather() { setWeather(weather.idx + 1, true); }
+const RAIN_N = 900, RAIN_R = 13, RAIN_H = 12;
+const rainRel = new Float32Array(RAIN_N * 3), rainPos = new Float32Array(RAIN_N * 6);
+for (let i = 0; i < RAIN_N; i++) {
+  rainRel[i * 3] = (Math.random() - 0.5) * 2 * RAIN_R;
+  rainRel[i * 3 + 1] = Math.random() * RAIN_H - 4;
+  rainRel[i * 3 + 2] = (Math.random() - 0.5) * 2 * RAIN_R;
+}
+const rainGeo = new THREE.BufferGeometry();
+rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
+const rainMat = new THREE.LineBasicMaterial({ color: 0xc4dcf5, transparent: true, opacity: 0, depthWrite: false, fog: false });
+const rainLines = new THREE.LineSegments(rainGeo, rainMat);
+rainLines.frustumCulled = false; rainLines.renderOrder = 3; rainLines.visible = false; scene.add(rainLines);
+const leafGeo = new THREE.BoxGeometry(0.2, 0.05, 0.2);
+const leafMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(tileColors[7][0] / 255, tileColors[7][1] / 255, tileColors[7][2] / 255) });
+function spawnLeaf() {
+  const m = new THREE.Mesh(leafGeo, leafMat);
+  m.position.set(camera.position.x + (Math.random() - 0.5) * 26, camera.position.y + Math.random() * 7 - 1, camera.position.z + (Math.random() - 0.5) * 26);
+  m.rotation.set(Math.random() * 3, Math.random() * 3, 0);
+  scene.add(m);
+  const sp = 2 + weather.wind * 5;
+  particles.push({ m, vx: weather.dirX * sp + (Math.random() - 0.5), vy: Math.random() * 0.8 - 0.3, vz: weather.dirZ * sp + (Math.random() - 0.5), life: 3 + Math.random() * 2, g: 1.2 });
+}
+let curBio = BIO_PLAINS, bioTimer = 0, lastBio = -1;
+function updateWeather(dt, now) {
+  if (playing) {
+    weather.timer -= dt;
+    if (weather.timer <= 0) setWeather(weather.idx + 1 + Math.floor(Math.random() * (WEATHERS.length - 1)), true);
+  }
+  const W = WEATHERS[weather.idx], k = Math.min(1, dt * 0.35);
+  weather.rain += (W.rain - weather.rain) * k;
+  weather.wind += (W.wind - weather.wind) * k;
+  const a = now * 0.00005 + 0.9 + Math.sin(now * 0.00013) * 0.8;   // a direcao do vento gira devagar
+  weather.dirX = Math.cos(a); weather.dirZ = Math.sin(a);
+  // bioma atual (atualiza duas vezes por segundo; avisa quando muda)
+  bioTimer -= dt;
+  if (bioTimer <= 0) {
+    bioTimer = 0.5;
+    if (DIM === 'earth') curBio = biomeAt(Math.floor(player.x), Math.floor(player.z));
+    if (playing && lastBio >= 0 && curBio !== lastBio) { nameEl.textContent = 'Bioma: ' + BIO_NAME[curBio]; nameEl.style.opacity = 1; nameTimer = 2.2; }
+    lastBio = curBio;
+  }
+  // chuva some debaixo d'agua, na Lua e quase some dentro de cavernas e sob copas
+  let roof = false;
+  const cx = Math.floor(camera.position.x), cz = Math.floor(camera.position.z), cy = Math.floor(camera.position.y);
+  for (let y = cy + 2; y <= cy + 14 && !roof; y++) if (getBlock(cx, y, cz) !== AIR) roof = true;
+  const showRain = playing && DIM === 'earth' && !underwater && weather.rain > 0.02;
+  const goal = showRain ? (roof ? 0.12 : 0.5) * weather.rain : 0;
+  rainMat.opacity += (goal - rainMat.opacity) * Math.min(1, dt * 4);
+  rainLines.visible = rainMat.opacity > 0.01;
+  if (rainLines.visible) {
+    const ex = camera.position.x, ey = camera.position.y, ez = camera.position.z;
+    const vx = weather.dirX * weather.wind * 7, vz = weather.dirZ * weather.wind * 7, vy = -18;
+    for (let i = 0; i < RAIN_N; i++) {
+      const r = i * 3;
+      rainRel[r] += vx * dt; rainRel[r + 1] += vy * dt; rainRel[r + 2] += vz * dt;
+      if (rainRel[r] > RAIN_R) rainRel[r] -= 2 * RAIN_R; else if (rainRel[r] < -RAIN_R) rainRel[r] += 2 * RAIN_R;
+      if (rainRel[r + 2] > RAIN_R) rainRel[r + 2] -= 2 * RAIN_R; else if (rainRel[r + 2] < -RAIN_R) rainRel[r + 2] += 2 * RAIN_R;
+      if (rainRel[r + 1] < -4) rainRel[r + 1] += RAIN_H;
+      const hx = ex + rainRel[r], hy = ey + rainRel[r + 1], hz = ez + rainRel[r + 2];
+      const o = i * 6;
+      rainPos[o] = hx; rainPos[o + 1] = hy; rainPos[o + 2] = hz;
+      rainPos[o + 3] = hx - vx * 0.05; rainPos[o + 4] = hy - vy * 0.05; rainPos[o + 5] = hz - vz * 0.05;
+    }
+    rainGeo.attributes.position.needsUpdate = true;
+  }
+  // vento forte solta folhas que voam com ele
+  if (playing && DIM === 'earth' && weather.wind > 0.45 && particles.length < 380 && Math.random() < dt * (weather.wind - 0.4) * 14) spawnLeaf();
+}
 
 // ---------------------------------------------------------------- viagem a Lua (cutscene)
 const cs = { on: false, t: 0, built: false, starting: false, ending: false };
@@ -2053,6 +2305,7 @@ function frame(now) {
   updateMobs(playing ? dt : 0);
   updateFireflies(now / 1000);
   updateClouds(playing ? dt : dt * 0.3);
+  updateWeather(playing ? dt : dt * 0.3, now);
 
   camera.position.set(player.x, player.y + EYE, player.z);
   if (shake > 0) { camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake; shake = Math.max(0, shake - dt * 1.6); }
@@ -2079,7 +2332,8 @@ function frame(now) {
 
   if (nameTimer > 0 && (nameTimer -= dt) <= 0) nameEl.style.opacity = 0;
   coordsEl.textContent = 'X ' + player.x.toFixed(1) + '  Y ' + player.y.toFixed(1) + '  Z ' + player.z.toFixed(1);
-  modeEl.textContent = (DIM === 'moon' ? 'Lua · ' : '') + (player.fly ? 'Voando' : (player.inWater ? 'Nadando' : ''));
+  const bioTxt = DIM === 'moon' ? 'Lua' : WEATHERS[weather.idx].name + ' · ' + BIO_NAME[curBio];
+  modeEl.textContent = bioTxt + (player.fly ? ' · Voando' : (player.inWater ? ' · Nadando' : ''));
   waterU.uTime.value = now / 1000;
   if (cs.on) { updateCutscene(dt); renderer.render(cs.scene, cs.cam); }
   else renderer.render(scene, camera);
@@ -2112,6 +2366,6 @@ function init() {
   loadingEl.style.display = 'none';
 }
 // permite que testes automatizados abram o jogo sem clique
-window.__blocoverso = { cs, startMoonTrip, setAscent: v => { ascent = v; }, player, startPlay, getBlock, setBlock, chunks, mobs, addMob, setTime: t => { timeOfDay = t; }, switchDim, favelaZone, riverBridge, riverX, moonH, findSpawn, heightAt, coastDist, getDim: () => DIM, rings, particles, splash };
+window.__blocoverso = { cs, startMoonTrip, setAscent: v => { ascent = v; }, player, startPlay, getBlock, setBlock, chunks, mobs, addMob, setTime: t => { timeOfDay = t; }, switchDim, favelaZone, riverBridge, riverX, moonH, findSpawn, heightAt, coastDist, getDim: () => DIM, rings, particles, splash, weather, inv, getHot: () => HOTBAR, biomeAt, oreAt, setWeather, openInv, closeInv, addItem, takeItem, invCount, getTarget: () => target, doBreak, doPlace, BIO_NAME, WEATHERS, TREE_CHANCE, genChunk };
 setTimeout(init, 30);
 })();
