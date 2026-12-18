@@ -468,7 +468,7 @@ static func algae_height(wx: int, wz: int, h: int) -> int:
 	if h >= SEA - 1:
 		return 0
 	# clareiras de areia: zonas grandes do fundo sem alga
-	if JsNoise.vnoise(float(wx) * 0.018 + 50.0, float(wz) * 0.018 + 50.0) < 0.5:
+	if JsNoise.vnoise(float(wx) * 0.018 + 50.0, float(wz) * 0.018 + 50.0) < 0.55:
 		return 0
 	if JsNoise.vnoise(float(wx) * 0.09 + 300.0, float(wz) * 0.09 + 300.0) <= 0.42:
 		return 0
