@@ -15,6 +15,18 @@ const SOM_PADRAO := 2
 static var agua: int = 1
 ## 0 = alto, 1 = medio, 2 = baixo, 3 = mudo
 static var som: int = SOM_PADRAO
+## otimizacao, escolhida pelo jogador no menu de opcoes
+const DIST_NOMES := ["Perto", "Médio", "Longe"]
+## raio de chunks desenhados para cada distancia
+const DIST_RD := [2, 3, 4]
+const FPS_NOMES := ["30", "60", "Sem limite"]
+const FPS_VALOR := [30, 60, 0]
+## 0 = perto, 1 = medio, 2 = longe (padrao: longe, como antes)
+static var distancia: int = 2
+## 0 = 30 FPS, 1 = 60 FPS, 2 = sem limite (padrao, como antes)
+static var fps: int = 2
+## 0 = nuvens ligadas, 1 = desligadas
+static var nuvens: int = 0
 
 
 static func carregar() -> void:
@@ -26,13 +38,17 @@ static func carregar() -> void:
 			if typeof(d) == TYPE_DICTIONARY:
 				agua = clampi(int(d.get("agua", 1)), 0, 2)
 				som = clampi(int(d.get("som", SOM_PADRAO)), 0, 3)
+				distancia = clampi(int(d.get("distancia", 2)), 0, 2)
+				fps = clampi(int(d.get("fps", 2)), 0, 2)
+				nuvens = clampi(int(d.get("nuvens", 0)), 0, 1)
 	aplicar_som()
+	aplicar_fps()
 
 
 static func salvar() -> void:
 	var f := FileAccess.open(ARQ, FileAccess.WRITE)
 	if f != null:
-		f.store_string(JSON.stringify({"agua": agua, "som": som}))
+		f.store_string(JSON.stringify({"agua": agua, "som": som, "distancia": distancia, "fps": fps, "nuvens": nuvens}))
 		f.close()
 
 
@@ -67,3 +83,42 @@ static func agua_params() -> Dictionary:
 
 static func nome_agua() -> String:
 	return NOMES[agua]
+
+
+## Limite de quadros por segundo escolhido (0 = sem limite).
+static func aplicar_fps() -> void:
+	Engine.max_fps = FPS_VALOR[fps]
+
+
+static func girar_distancia() -> void:
+	distancia = (distancia + 1) % 3
+	salvar()
+
+
+static func girar_fps() -> void:
+	fps = (fps + 1) % 3
+	aplicar_fps()
+	salvar()
+
+
+static func girar_nuvens() -> void:
+	nuvens = (nuvens + 1) % 2
+	salvar()
+
+
+## Raio de chunks desenhados para a distancia escolhida.
+static func rd() -> int:
+	return DIST_RD[distancia]
+
+
+static func nome_distancia() -> String:
+	return DIST_NOMES[distancia]
+
+
+static func nome_fps() -> String:
+	return FPS_NOMES[fps]
+
+
+static func nome_nuvens() -> String:
+	return "Ligadas" if nuvens == 0 else "Desligadas"
+

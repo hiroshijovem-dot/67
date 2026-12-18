@@ -2,7 +2,6 @@ extends Node3D
 ## Blocoverso (Godot): cena principal. Liga mundo, jogador, camera, luz, ceu com nevoa,
 ## interface (no mesmo visual do style.css do site), controles e salvamento.
 
-const RD := 4
 const LOOK := 0.0022
 const HOT_DEFAULT := [1, 2, 3, 4, 5, 7, 9, 11, 6, 14]
 const SEA_NAMES := ["Mar tropical", "Mar temperado", "Mar frio"]
@@ -798,7 +797,7 @@ func _process(delta: float) -> void:
 		if dano > 0.0:
 			_sofre(dano)
 	_vida_quadro(dt)
-	world.update(player.x, player.z, RD, 2, 2)
+	world.update(player.x, player.z, Ajustes.rd(), 2, 2)
 	var olho := Vector3(player.x, player.y + Player.EYE, player.z)
 	camera.rotation = Vector3(player.pitch, player.yaw, player.roll)
 	var dir: Vector3 = -camera.global_transform.basis.z
@@ -822,6 +821,7 @@ func _process(delta: float) -> void:
 	world.mat_water.set_shader_parameter("time", water_time)
 	world.mat_leaves.set_shader_parameter("time", water_time)
 	if clouds != null:
+		clouds.visible = Ajustes.nuvens == 0
 		clouds.position = Vector3(player.x, CLOUD_Y, player.z)
 		(clouds.material_override as ShaderMaterial).set_shader_parameter("time", water_time)
 	_update_hud(dt)

@@ -36,6 +36,9 @@ var to_delete: Dictionary = {}
 var sel: Dictionary = {}
 var _root: Control
 var agua_btn: Button
+var distancia_btn: Button
+var nuvens_btn: Button
+var fps_btn: Button
 var som_btn: Button
 var tela_anterior: String = "main"
 
@@ -242,6 +245,14 @@ func _build_opcoes() -> Control:
 	som_btn = _button("", 400, _girar_som)
 	_add(v, som_btn)
 	_add(v, _spacer(12))
+	distancia_btn = _button("", 400, _girar_distancia)
+	_add(v, distancia_btn)
+	nuvens_btn = _button("", 400, _girar_nuvens)
+	_add(v, nuvens_btn)
+	fps_btn = _button("", 400, _girar_fps)
+	_add(v, fps_btn)
+	_add(v, _text("Perto e sem nuvens rendem mais FPS em PCs fracos", 12, false, 1, Color(0.85, 0.85, 0.85)))
+	_add(v, _spacer(12))
 	_add(v, _button("Voltar", 400, func() -> void: _show(tela_anterior)))
 	return _root
 
@@ -250,6 +261,7 @@ func show_opcoes(de: String) -> void:
 	tela_anterior = de
 	_atualizar_agua_btn()
 	_atualizar_som_btn()
+	_atualizar_otim_btns()
 	_show("opcoes")
 
 
@@ -271,6 +283,27 @@ func _girar_som() -> void:
 
 func _atualizar_som_btn() -> void:
 	som_btn.text = "Som: " + Ajustes.nome_som()
+
+
+func _girar_distancia() -> void:
+	Ajustes.girar_distancia()
+	_atualizar_otim_btns()
+
+
+func _girar_nuvens() -> void:
+	Ajustes.girar_nuvens()
+	_atualizar_otim_btns()
+
+
+func _girar_fps() -> void:
+	Ajustes.girar_fps()
+	_atualizar_otim_btns()
+
+
+func _atualizar_otim_btns() -> void:
+	distancia_btn.text = "Distância de desenho: " + Ajustes.nome_distancia()
+	nuvens_btn.text = "Nuvens: " + Ajustes.nome_nuvens()
+	fps_btn.text = "Limite de FPS: " + Ajustes.nome_fps()
 
 
 func _create() -> void:
