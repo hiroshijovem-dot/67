@@ -110,19 +110,22 @@ void fragment() {
 		open_foam = clamp(lip * (0.1 + 1.4 * streak) - 0.2, 0.0, 1.0) * gap;
 		// quanto mais alta a crista, mais ela quebra (usado na arrebentacao da praia)
 		brk = smoothstep(0.5, 0.95, info.x);
-		// marolas, so perto (de longe vira media e some)
+		// marolas, so perto (de longe vira media e some): longe nem calcula
 		float dist = length(VERTEX);
 		float fade = clamp(1.0 - (dist - 10.0) / 45.0, 0.0, 1.0);
-		float ce = 0.12;
-		float c0 = chop_h(w_pos.xz, time);
-		float cx = chop_h(w_pos.xz + vec2(ce, 0.0), time);
-		float cz = chop_h(w_pos.xz + vec2(0.0, ce), time);
-		vec2 gr = vec2(cx - c0, cz - c0) / ce;
-		float k = 0.22 * UV2.y * fade;
-		nw = normalize(nl + vec3(-k * gr.x, 0.0, -k * gr.y));
-		// listras de espuma nos picos das marolas (so perto)
-		float white = smoothstep(0.3, 0.55, c0) * fade;
-		open_foam = max(open_foam, white * 0.8);
+		nw = normalize(nl);
+		if (fade > 0.0) {
+			float ce = 0.12;
+			float c0 = chop_h(w_pos.xz, time);
+			float cx = chop_h(w_pos.xz + vec2(ce, 0.0), time);
+			float cz = chop_h(w_pos.xz + vec2(0.0, ce), time);
+			vec2 gr = vec2(cx - c0, cz - c0) / ce;
+			float k = 0.22 * UV2.y * fade;
+			nw = normalize(nl + vec3(-k * gr.x, 0.0, -k * gr.y));
+			// listras de espuma nos picos das marolas (so perto)
+			float white = smoothstep(0.3, 0.55, c0) * fade;
+			open_foam = max(open_foam, white * 0.8);
+		}
 	}
 	NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
 
@@ -132,9 +135,12 @@ void fragment() {
 	float breakup = 0.75 + 0.25 * sin(w_pos.x * 1.7 + time * 1.4 + sin(w_pos.z * 1.1 + time) * 1.2);
 	// arrebentacao: zona rasa com cristas que quebram e bolhas, andando em direcao a praia
 	float surf = 1.0 - smoothstep(0.1, 0.7, COLOR.a);
-	float bub = fbm2(w_pos.xz * 1.4 + vec2(-time * 0.35, time * 0.18) + 0.6 * vec2(sin(time * 0.5 + w_pos.z * 0.3), 0.0));
-	float surf_foam = surf * (0.45 * brk + 0.75 * bub);
-	surf_foam = smoothstep(0.42, 0.66, surf_foam);
+	// bolhas da arrebentacao: so na zona rasa (no mar fundo o valor e zero e nao precisa calcular)
+	float surf_foam = 0.0;
+	if (surf > 0.0) {
+		float bub = fbm2(w_pos.xz * 1.4 + vec2(-time * 0.35, time * 0.18) + 0.6 * vec2(sin(time * 0.5 + w_pos.z * 0.3), 0.0));
+		surf_foam = smoothstep(0.42, 0.66, surf * (0.45 * brk + 0.75 * bub));
+	}
 	float foam = min(1.0, clamp(UV2.x, 0.0, 1.0) * pulse * breakup + open_foam + surf_foam);
 	// brilho que oscila: pequenas variacoes de cor, em faixas tortas e longas
 	float shim = 0.5 + 0.5 * sin(w_pos.x * 0.6 + time * 0.9 + sin(w_pos.z * 0.45 - time * 0.7) * 1.5);

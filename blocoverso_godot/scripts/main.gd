@@ -40,6 +40,10 @@ var inv_hint: Label
 var inv_open: bool = false
 var mono_reg: SystemFont
 var mono_bold: SystemFont
+var env_ref: Environment
+var under_rect: ColorRect
+var under: bool = false
+var was_in_water: bool = false
 
 
 func _ready() -> void:
@@ -66,6 +70,7 @@ func _ready() -> void:
 	hl = _make_highlight()
 	add_child(hl)
 	_setup_hud()
+	_setup_fx()
 	_refresh_hotbar()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
@@ -78,6 +83,7 @@ func _notification(what: int) -> void:
 # ---------------------------------------------------------------- ambiente
 func _setup_environment() -> void:
 	var env := Environment.new()
+	env_ref = env
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color(0.53, 0.77, 1.0)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
@@ -429,10 +435,67 @@ func _close_inv(relock: bool) -> void:
 	_refresh_hotbar()
 
 
+# ---------------------------------------------------------------- agua: entrada e debaixo d'agua
+func _setup_fx() -> void:
+	# camada abaixo da interface: so escurece/azula a tela quando a camera esta debaixo d'agua
+	var cl := CanvasLayer.new()
+	cl.layer = 0
+	add_child(cl)
+	under_rect = ColorRect.new()
+	under_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	under_rect.color = Color(0.05, 0.32, 0.5, 0.3)
+	under_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	under_rect.visible = false
+	cl.add_child(under_rect)
+
+
+func _water_fx(prev_vy: float) -> void:
+	# entrou na agua caindo: respingo na superficie, com forca pela velocidade da queda
+	var wet: bool = player.in_water
+	if wet and not was_in_water and prev_vy < -3.0:
+		_splash(player.x, float(Gen.SEA) + 1.0, player.z, clampf(-prev_vy / 10.0, 0.2, 1.0))
+	was_in_water = wet
+	# olho dentro do bloco de agua: tela azulada e nevoa mais perto
+	var eye_block: int = world.get_block(floori(player.x), floori(player.y + Player.EYE), floori(player.z))
+	var under_now: bool = eye_block == Blk.WATER
+	if under_now != under:
+		under = under_now
+		under_rect.visible = under
+		env_ref.fog_light_color = Color(0.1, 0.38, 0.55) if under else Color(0.53, 0.77, 1.0)
+		env_ref.fog_depth_begin = 5.0 if under else 40.0
+		env_ref.fog_depth_end = 26.0 if under else 90.0
+
+
+func _splash(x: float, y: float, z: float, s: float) -> void:
+	# gotas brancas que sobem e caem, uma rajada so
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.1, 0.1, 0.1)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(0.92, 0.97, 1.0)
+	bm.material = mat
+	var p := CPUParticles3D.new()
+	p.mesh = bm
+	p.amount = 30
+	p.one_shot = true
+	p.explosiveness = 1.0
+	p.lifetime = 0.9
+	p.direction = Vector3.UP
+	p.spread = 65.0
+	p.initial_velocity_min = 1.5 + 2.5 * s
+	p.initial_velocity_max = 3.0 + 4.0 * s
+	p.gravity = Vector3(0.0, -9.8, 0.0)
+	p.position = Vector3(x, y, z)
+	add_child(p)
+	p.emitting = true
+	get_tree().create_timer(1.6).timeout.connect(p.queue_free)
+
+
 # ---------------------------------------------------------------- quadro
 func _process(delta: float) -> void:
 	var dt: float = minf(0.1, delta)
 	var captured: bool = Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	var prev_vy: float = player.vy
 	if captured:
 		var steps: int = maxi(1, ceili(dt * 60.0))
 		for i in range(steps):
@@ -442,6 +505,7 @@ func _process(delta: float) -> void:
 				_say("Você caiu na lava! Voltou para a superfície.", 2.6)
 			elif ev == Player.EV_FALL:
 				_respawn()
+	_water_fx(prev_vy)
 	world.update(player.x, player.z, RD, 2, 2)
 	camera.position = Vector3(player.x, player.y + Player.EYE, player.z)
 	camera.rotation = Vector3(player.pitch, player.yaw, 0.0)
