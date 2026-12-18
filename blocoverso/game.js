@@ -636,6 +636,7 @@ document.getElementById('dist').addEventListener('change', e => { RD = +e.target
 document.getElementById('newworld').addEventListener('click', () => {
   SEED = (Math.random() * 1e9 | 0); edits = {};
   for (const ch of Array.from(chunks.values())) disposeChunk(ch);
+  clearMobs();
   lastPcx = 1e9; respawn(); saveDirty = true; saveNow();
   const s = findSpawn(); player.x = s[0] + 0.5; player.z = s[2] + 0.5; player.y = 80;
   preload(2); respawn();
@@ -695,6 +696,10 @@ window.addEventListener('mouseup', e => {
 
 let target = null;
 function doBreak() {
+  const mh = mobUnderCrosshair(4.5);
+  if (mh && (!target || mh.t < Math.hypot(target.x + 0.5 - camera.position.x, target.y + 0.5 - camera.position.y, target.z + 0.5 - camera.position.z) - 0.4)) {
+    hitMob(mh.m); return;
+  }
   if (!target) return;
   const { x, y, z, id } = target;
   if (y <= 0) return;
@@ -771,6 +776,240 @@ function saveNow() {
 setInterval(() => { saveDirty = true; saveNow(); }, 6000);
 document.addEventListener('visibilitychange', () => { saveDirty = true; saveNow(); });
 
+// ---------------------------------------------------------------- criaturas (mobs)
+// Lanudo: bicho felpudo e pacifico. Pulinho: gelatina que pula. Sombrinho: duende da noite que persegue e empurra.
+const MOBS = {
+  lanudo:    { r: 0.45, h: 1.2, hp: 3, color: [240, 232, 214] },
+  pulinho:   { r: 0.4,  h: 0.8, hp: 3, color: [79, 214, 196] },
+  sombrinho: { r: 0.32, h: 1.9, hp: 2, color: [74, 55, 114] },
+};
+const mobs = [];
+const mobMats = {};
+function mmat(color, basic, opacity) {
+  const k = color + (basic ? 'b' : 'l') + (opacity || 1);
+  if (!mobMats[k]) {
+    mobMats[k] = basic ? new THREE.MeshBasicMaterial({ color })
+      : new THREE.MeshLambertMaterial({ color, transparent: opacity < 1, opacity: opacity || 1 });
+  }
+  return mobMats[k];
+}
+function mbox(parent, w, h, d, color, x, y, z, basic, opacity) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mmat(color, basic, opacity));
+  m.position.set(x, y, z); parent.add(m); return m;
+}
+function buildMob(type) {
+  const g = new THREE.Group(), o = { g, legs: [], body: null };
+  if (type === 'lanudo') {
+    o.body = mbox(g, 0.9, 0.7, 1.2, 0xf2ead7, 0, 0.78, 0);
+    mbox(g, 0.62, 0.16, 0.8, 0xffffff, 0, 1.18, -0.05);
+    mbox(g, 0.5, 0.5, 0.5, 0xc9a37a, 0, 1.0, 0.75);
+    mbox(g, 0.1, 0.1, 0.05, 0x222222, -0.13, 1.08, 1.01);
+    mbox(g, 0.1, 0.1, 0.05, 0x222222, 0.13, 1.08, 1.01);
+    mbox(g, 0.14, 0.2, 0.1, 0xb08a62, -0.3, 1.3, 0.7);
+    mbox(g, 0.14, 0.2, 0.1, 0xb08a62, 0.3, 1.3, 0.7);
+    for (const [lx, lz] of [[-0.28, 0.4], [0.28, 0.4], [-0.28, -0.4], [0.28, -0.4]]) {
+      const leg = new THREE.Group(); leg.position.set(lx, 0.45, lz); g.add(leg);
+      mbox(leg, 0.22, 0.45, 0.22, 0xb08a62, 0, -0.22, 0);
+      o.legs.push(leg);
+    }
+  } else if (type === 'pulinho') {
+    o.body = new THREE.Group(); g.add(o.body);
+    mbox(o.body, 0.8, 0.8, 0.8, 0x4fd6c4, 0, 0.4, 0, false, 0.78);
+    mbox(o.body, 0.34, 0.34, 0.34, 0x1f7f77, 0, 0.4, 0);
+    mbox(o.body, 0.12, 0.14, 0.04, 0x10302d, -0.17, 0.5, 0.41, true);
+    mbox(o.body, 0.12, 0.14, 0.04, 0x10302d, 0.17, 0.5, 0.41, true);
+  } else {
+    o.body = mbox(g, 0.7, 1.1, 0.5, 0x3b2a5c, 0, 0.8, 0);
+    mbox(g, 0.6, 0.5, 0.6, 0x4a3772, 0, 1.65, 0);
+    mbox(g, 0.14, 0.1, 0.05, 0xffe14a, -0.14, 1.7, 0.31, true);
+    mbox(g, 0.14, 0.1, 0.05, 0xffe14a, 0.14, 1.7, 0.31, true);
+    mbox(g, 0.14, 0.14, 0.6, 0x3b2a5c, -0.42, 1.25, 0.3);
+    mbox(g, 0.14, 0.14, 0.6, 0x3b2a5c, 0.42, 1.25, 0.3);
+    mbox(g, 0.22, 0.4, 0.22, 0x2a1d44, -0.18, 0.2, 0);
+    mbox(g, 0.22, 0.4, 0.22, 0x2a1d44, 0.18, 0.2, 0);
+  }
+  return o;
+}
+function addMob(type, x, y, z) {
+  const d = MOBS[type], o = buildMob(type);
+  scene.add(o.g);
+  mobs.push({ type, g: o.g, legs: o.legs, body: o.body, x, y, z, vx: 0, vy: 0, vz: 0, r: d.r, h: d.h, hp: d.hp,
+    onGround: false, t: Math.random() * 2, heading: Math.random() * 6.28, moving: false, cd: 0, panic: 0, walk: 0 });
+}
+function removeMob(m) {
+  scene.remove(m.g);
+  const i = mobs.indexOf(m); if (i >= 0) mobs.splice(i, 1);
+}
+function clearMobs() { while (mobs.length) removeMob(mobs[0]); }
+function mobCollides(m, px, py, pz) {
+  const e = 1e-4;
+  for (let y = Math.floor(py + e); y <= Math.floor(py + m.h - e); y++)
+    for (let z = Math.floor(pz - m.r + e); z <= Math.floor(pz + m.r - e); z++)
+      for (let x = Math.floor(px - m.r + e); x <= Math.floor(px + m.r - e); x++)
+        if (solidAt(x, y, z)) return true;
+  return false;
+}
+function groundAt(x, z) {
+  const ch = chunks.get(key(x >> 4, z >> 4));
+  if (!ch) return null;
+  for (let y = Math.min(CH - 2, ch.maxY + 1); y > 0; y--) {
+    const id = ch.data[cidx(x & 15, y, z & 15)];
+    if (id === WATER) return null;
+    if (isSolid(id)) return { y, id };
+  }
+  return null;
+}
+function isNight() { return sunDir.y < 0.02; }
+let spawnTimer = 0;
+function trySpawn() {
+  const night = isNight();
+  const hostile = mobs.filter(m => m.type === 'sombrinho').length, calm = mobs.length - hostile;
+  for (let tries = 0; tries < 6; tries++) {
+    const a = Math.random() * Math.PI * 2, d = 14 + Math.random() * 26;
+    const x = Math.floor(player.x + Math.cos(a) * d), z = Math.floor(player.z + Math.sin(a) * d);
+    const g = groundAt(x, z);
+    if (!g || g.id === LEAVES) continue;
+    const px = x + 0.5, pz = z + 0.5, py = g.y + 1;
+    if (night && hostile < 6 && Math.random() < 0.7) { addMob('sombrinho', px, py, pz); return; }
+    if (calm < 10 && g.id === GRASS) { addMob(Math.random() < 0.6 ? 'lanudo' : 'pulinho', px, py, pz); return; }
+  }
+}
+function updateMob(m, dt) {
+  const dxp = player.x - m.x, dzp = player.z - m.z, dist = Math.hypot(dxp, dzp);
+  m.t -= dt; m.cd -= dt; m.panic -= dt;
+  let speed = 0;
+  if (m.type === 'sombrinho') {
+    if (dist < 22) { m.heading = Math.atan2(dxp, dzp); speed = 2.7; }
+    else if (m.t <= 0) { m.heading = Math.random() * 6.28; m.moving = !m.moving; m.t = 1 + Math.random() * 2; }
+    if (!m.moving && dist >= 22) speed = 0; else if (dist >= 22) speed = 1.2;
+    if (dist < 1.0 && Math.abs(player.y - m.y) < 1.8 && m.cd <= 0) {
+      const nx = dxp / (dist || 1), nz = dzp / (dist || 1);
+      player.vx += nx * 9; player.vz += nz * 9; player.vy = 5.5; player.onGround = false;
+      m.cd = 1.1; sfx('break');
+    }
+  } else if (m.type === 'lanudo') {
+    if (m.panic > 0) { m.heading = Math.atan2(-dxp, -dzp); speed = 3.4; }
+    else {
+      if (m.t <= 0) { m.moving = Math.random() < 0.6; m.heading = Math.random() * 6.28; m.t = 1.5 + Math.random() * 3; }
+      speed = m.moving ? 1.0 : 0;
+    }
+  } else { // pulinho
+    if (m.onGround && m.t <= 0) {
+      m.heading = m.panic > 0 ? Math.atan2(-dxp, -dzp) : Math.random() * 6.28;
+      const s = m.panic > 0 ? 4 : 2.4;
+      m.vx = Math.sin(m.heading) * s; m.vz = Math.cos(m.heading) * s; m.vy = 6.6; m.onGround = false;
+      m.t = 0.7 + Math.random() * 1.6;
+    }
+  }
+  if (m.type !== 'pulinho') {
+    const k = Math.min(1, dt * 8);
+    m.vx += (Math.sin(m.heading) * speed - m.vx) * k;
+    m.vz += (Math.cos(m.heading) * speed - m.vz) * k;
+  } else if (m.onGround) { m.vx *= 0.8; m.vz *= 0.8; }
+  const inWater = getBlock(Math.floor(m.x), Math.floor(m.y + 0.3), Math.floor(m.z)) === WATER;
+  m.vy -= (inWater ? 4 : 26) * dt;
+  if (inWater) m.vy = Math.min(2.2, Math.max(m.vy, -1.5) + 10 * dt);
+  if (m.vy < -30) m.vy = -30;
+  let blocked = false;
+  const nx = m.x + m.vx * dt;
+  if (mobCollides(m, nx, m.y, m.z)) { m.vx = 0; blocked = true; } else m.x = nx;
+  const nz = m.z + m.vz * dt;
+  if (mobCollides(m, m.x, m.y, nz)) { m.vz = 0; blocked = true; } else m.z = nz;
+  const ny = m.y + m.vy * dt;
+  if (mobCollides(m, m.x, ny, m.z)) { if (m.vy < 0) m.onGround = true; m.vy = 0; }
+  else { m.y = ny; m.onGround = false; }
+  if (blocked && m.onGround && m.type !== 'pulinho') { m.vy = 7.6; m.onGround = false; }
+  // visual
+  m.g.position.set(m.x, m.y, m.z);
+  const target = Math.atan2(Math.sin(m.heading), Math.cos(m.heading));
+  if (speed > 0 || m.type === 'pulinho') m.g.rotation.y = target;
+  m.walk += Math.hypot(m.vx, m.vz) * dt * 3.2;
+  if (m.type === 'lanudo') {
+    const sw = Math.sin(m.walk) * 0.7 * Math.min(1, Math.hypot(m.vx, m.vz));
+    m.legs.forEach((l, i) => { l.rotation.x = (i === 0 || i === 3 ? sw : -sw); });
+  } else if (m.type === 'pulinho') {
+    const s = m.onGround ? 0.82 + Math.max(0, 0.2 * Math.sin(performance.now() / 260 + m.x)) : 1.18;
+    m.body.scale.set(2 - s, s, 2 - s);
+  } else {
+    m.g.rotation.z = Math.sin(performance.now() / 160 + m.x) * 0.03;
+  }
+  if (m.y < -10) removeMob(m);
+}
+function updateMobs(dt) {
+  if (dt <= 0) return;
+  spawnTimer -= dt;
+  if (spawnTimer <= 0) { spawnTimer = 1.4; trySpawn(); }
+  for (let i = mobs.length - 1; i >= 0; i--) {
+    const m = mobs[i];
+    const d = Math.hypot(m.x - player.x, m.z - player.z);
+    if (d > 75 || (m.type === 'sombrinho' && sunDir.y > 0.2)) {
+      if (m.type === 'sombrinho' && d < 60) spawnColorParticles(m.x, m.y + 1, m.z, MOBS.sombrinho.color);
+      removeMob(m); continue;
+    }
+    if (d < RD * CS + 8) updateMob(m, Math.min(dt, 0.05));
+  }
+}
+function spawnColorParticles(x, y, z, c) {
+  const k = 'c' + c.join();
+  const mk = pmats[k] || (pmats[k] = new THREE.MeshLambertMaterial({ color: new THREE.Color(c[0] / 255, c[1] / 255, c[2] / 255) }));
+  for (let i = 0; i < 12; i++) {
+    const m = new THREE.Mesh(pgeo, mk);
+    m.position.set(x + (Math.random() - 0.5) * 0.6, y + (Math.random() - 0.5) * 0.6, z + (Math.random() - 0.5) * 0.6);
+    scene.add(m);
+    particles.push({ m, vx: (Math.random() - 0.5) * 4, vy: Math.random() * 4 + 1, vz: (Math.random() - 0.5) * 4, life: 0.8 });
+  }
+}
+function mobUnderCrosshair(reach) {
+  const o = camera.position, d = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+  let best = null;
+  for (const m of mobs) {
+    const cx = m.x - o.x, cy = m.y + m.h / 2 - o.y, cz = m.z - o.z;
+    const R = Math.max(m.r + 0.15, m.h * 0.42);
+    const tca = cx * d.x + cy * d.y + cz * d.z;
+    if (tca < 0) continue;
+    const d2 = cx * cx + cy * cy + cz * cz - tca * tca;
+    if (d2 > R * R) continue;
+    const t = tca - Math.sqrt(R * R - d2);
+    if (t <= reach && (!best || t < best.t)) best = { m, t };
+  }
+  return best;
+}
+function hitMob(m) {
+  const dx = -Math.sin(player.yaw), dz = -Math.cos(player.yaw);
+  m.vx = dx * 7; m.vz = dz * 7; m.vy = 5; m.onGround = false; m.panic = 3.5; m.hp--;
+  spawnColorParticles(m.x, m.y + m.h / 2, m.z, MOBS[m.type].color);
+  sfx('break');
+  if (m.hp <= 0) { spawnColorParticles(m.x, m.y + m.h / 2, m.z, MOBS[m.type].color); removeMob(m); }
+}
+
+// vagalumes: pontinhos de luz que aparecem a noite
+const FF = 70;
+const ffPos = new Float32Array(FF * 3), ffBase = new Float32Array(FF * 3), ffPh = new Float32Array(FF);
+const ffGeo = new THREE.BufferGeometry();
+ffGeo.setAttribute('position', new THREE.BufferAttribute(ffPos, 3));
+const ffMat = new THREE.PointsMaterial({ color: 0xe2ff7a, size: 5, sizeAttenuation: false, fog: false, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+const fireflies = new THREE.Points(ffGeo, ffMat); fireflies.frustumCulled = false; scene.add(fireflies);
+function ffRespawn(i) {
+  ffBase[i * 3] = player.x + (Math.random() - 0.5) * 40;
+  ffBase[i * 3 + 1] = player.y + 0.5 + Math.random() * 5;
+  ffBase[i * 3 + 2] = player.z + (Math.random() - 0.5) * 40;
+  ffPh[i] = Math.random() * 6.28;
+}
+for (let i = 0; i < FF; i++) ffRespawn(i);
+function updateFireflies(t) {
+  const night = Math.max(0, Math.min(1, (0.1 - sunDir.y) * 4));
+  ffMat.opacity = night * 0.9;
+  fireflies.visible = night > 0.01;
+  if (!fireflies.visible) return;
+  for (let i = 0; i < FF; i++) {
+    if (Math.hypot(ffBase[i * 3] - player.x, ffBase[i * 3 + 2] - player.z) > 24) ffRespawn(i);
+    ffPos[i * 3] = ffBase[i * 3] + Math.sin(t + ffPh[i]) * 1.2;
+    ffPos[i * 3 + 1] = ffBase[i * 3 + 1] + Math.sin(t * 1.3 + ffPh[i] * 2) * 0.6;
+    ffPos[i * 3 + 2] = ffBase[i * 3 + 2] + Math.cos(t * 0.9 + ffPh[i]) * 1.2;
+  }
+  ffGeo.attributes.position.needsUpdate = true;
+}
+
 // ---------------------------------------------------------------- loop
 const coordsEl = document.getElementById('coords'), fpsEl = document.getElementById('fps'), modeEl = document.getElementById('mode');
 const waterEl = document.getElementById('water');
@@ -794,6 +1033,8 @@ function frame(now) {
   }
   updateChunks(2, 2);
   updateParticles(dt);
+  updateMobs(playing ? dt : 0);
+  updateFireflies(now / 1000);
 
   camera.position.set(player.x, player.y + EYE, player.z);
   camera.rotation.set(player.pitch, player.yaw, 0);
@@ -841,6 +1082,6 @@ function init() {
   loadingEl.style.display = 'none';
 }
 // permite que testes automatizados abram o jogo sem clique
-window.__blocoverso = { player, startPlay, getBlock, setBlock, chunks };
+window.__blocoverso = { player, startPlay, getBlock, setBlock, chunks, mobs, addMob, setTime: t => { timeOfDay = t; } };
 setTimeout(init, 30);
 })();
