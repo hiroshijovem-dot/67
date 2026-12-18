@@ -39,6 +39,22 @@ void ripple(vec2 p, float t, out vec2 g) {
 		0.5 * 0.4 * cos(a1) - 0.3 * 1.1 * cos(a2) + 0.12 * 1.2 * cos(a3));
 }
 
+// ruido de valor (suave, sem a grade de um seno-produto): manchas irregulares de espuma
+float hash21(vec2 p) {
+	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+float vnoise2(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	float a = hash21(i);
+	float b = hash21(i + vec2(1.0, 0.0));
+	float c = hash21(i + vec2(0.0, 1.0));
+	float d = hash21(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
 void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	w_top = step(0.5, NORMAL.y);
@@ -60,11 +76,19 @@ void vertex() {
 void fragment() {
 	// normal por pixel: sem ela, a normal interpolada entre os cantos de cada bloco faz faixas (xadrez)
 	vec3 nw = w_n;
+	float open_foam = 0.0;
 	if (w_top > 0.5) {
 		float h;
 		vec2 gl;
 		long_wave(w_pos.xz, time, h, gl);
 		vec3 nl = vec3(-w_amp * 2.0 * gl.x, 1.0, -w_amp * 2.0 * gl.y);
+		// espuma de crista: so onde a onda esta alta, em manchas que andam devagar
+		float crest = smoothstep(0.5, 1.0, h);
+		float patch = smoothstep(0.4, 0.7,
+			vnoise2(w_pos.xz * 0.55 + vec2(time * 0.12, -time * 0.09)) * 0.65 +
+			vnoise2(w_pos.xz * 2.1 - vec2(time * 0.25, 0.0)) * 0.35);
+		float speck = 0.7 + 0.3 * vnoise2(w_pos.xz * 4.5 + vec2(time * 0.4, time * 0.2));
+		open_foam = crest * patch * speck * 0.85;
 		// ondulacao fina, so perto (de longe vira media e some)
 		vec2 gr;
 		ripple(w_pos.xz, time, gr);
@@ -79,7 +103,7 @@ void fragment() {
 	float pulse = 0.65 + 0.35 * sin(time * 2.0 + w_pos.x * 3.0 + w_pos.z * 2.0);
 	// (sem produto de senos em x e z: isso desenha um xadrez de blocos)
 	float breakup = 0.75 + 0.25 * sin(w_pos.x * 1.7 + time * 1.4 + sin(w_pos.z * 1.1 + time) * 1.2);
-	float foam = clamp(UV2.x, 0.0, 1.0) * pulse * breakup;
+	float foam = min(1.0, clamp(UV2.x, 0.0, 1.0) * pulse * breakup + open_foam);
 	// brilho que oscila: pequenas variacoes de cor, em faixas tortas e longas
 	float shim = 0.5 + 0.5 * sin(w_pos.x * 0.6 + time * 0.9 + sin(w_pos.z * 0.45 - time * 0.7) * 1.5);
 	vec3 col = COLOR.rgb * (0.95 + 0.1 * shim);
