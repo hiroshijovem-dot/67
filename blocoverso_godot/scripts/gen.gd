@@ -756,7 +756,7 @@ static func gen_chunk(cx: int, cz: int, edits: Dictionary) -> ChunkData:
 			if gh2 < SEA + 4:
 				continue
 			var hc: int = 2 + floori(JsNoise.hash2(tx + 7, tz + 2) * 3.0)
-			for y in range(gh2 + 1, gh2 + hc + 1):
+			for y in range(gh2 + 1, mini(gh2 + hc + 1, CH)):
 				data[cidx(tx - bx, y, tz - bz)] = Blk.CACTUS
 	# palmeiras nas praias
 	for tz in range(bz - 6, bz + CS + 6):
