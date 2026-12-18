@@ -445,11 +445,10 @@ static func _gen_island(cx: int, cz: int, edits: Dictionary) -> ChunkData:
 				data[cidx(x, y, z)] = id
 			for y in range(h + 1, SEA + 1):
 				data[cidx(x, y, z)] = Blk.WATER
-			# algas no fundo: mesma regra do mundo normal (manchas de plantas presas na areia)
-			if h < SEA - 1 and JsNoise.vnoise((bx + x) * 0.09 + 300.0, (bz + z) * 0.09 + 300.0) > 0.52 and JsNoise.hash2(bx + x + 911, bz + z + 37) < 0.45:
-				var hg: int = 1 + floori(JsNoise.hash2(bx + x * 3, bz + z * 5) * 3.0)
-				for y in range(h + 1, mini(SEA - 1, h + hg) + 1):
-					data[cidx(x, y, z)] = Blk.ALGA
+			# algas no fundo (ver algae_height)
+			var ah: int = algae_height(bx + x, bz + z, h)
+			for y in range(h + 1, mini(SEA - 1, h + ah) + 1):
+				data[cidx(x, y, z)] = Blk.ALGA
 	var e = edits.get(str(cx) + "," + str(cz))
 	if e != null:
 		for k in e:
@@ -461,6 +460,18 @@ static func _gen_island(cx: int, cz: int, edits: Dictionary) -> ChunkData:
 	cd.bio = bio_arr
 	cd.max_y = top_y(data)
 	return cd
+
+
+## Algas no fundo: manchas de plantas presas na areia. Devolve quantos blocos de alga sobem
+## a partir do fundo (0 = sem alga nessa coluna). Mesma regra para o mundo normal e a ilha.
+static func algae_height(wx: int, wz: int, h: int) -> int:
+	if h >= SEA - 1:
+		return 0
+	if JsNoise.vnoise(float(wx) * 0.09 + 300.0, float(wz) * 0.09 + 300.0) <= 0.42:
+		return 0
+	if JsNoise.hash2(wx + 911, wz + 37) >= 0.75:
+		return 0
+	return 1 + floori(JsNoise.hash2(wx * 3, wz * 5) * 4.0)
 
 
 static func gen_chunk(cx: int, cz: int, edits: Dictionary) -> ChunkData:
@@ -496,11 +507,10 @@ static func gen_chunk(cx: int, cz: int, edits: Dictionary) -> ChunkData:
 						data[i] = o
 			for y in range(h + 1, SEA + 1):
 				data[cidx(x, y, z)] = Blk.WATER
-			# algas no fundo: manchas de plantas presas na areia
-			if h < SEA - 1 and JsNoise.vnoise((bx + x) * 0.09 + 300.0, (bz + z) * 0.09 + 300.0) > 0.52 and JsNoise.hash2(bx + x + 911, bz + z + 37) < 0.45:
-				var hg: int = 1 + floori(JsNoise.hash2(bx + x * 3, bz + z * 5) * 3.0)
-				for y in range(h + 1, mini(SEA - 1, h + hg) + 1):
-					data[cidx(x, y, z)] = Blk.ALGA
+			# algas no fundo (ver algae_height)
+			var ah: int = algae_height(bx + x, bz + z, h)
+			for y in range(h + 1, mini(SEA - 1, h + ah) + 1):
+				data[cidx(x, y, z)] = Blk.ALGA
 	# arvores (deterministicas, atravessam bordas de chunk)
 	for tz in range(bz - 2, bz + CS + 2):
 		for tx in range(bx - 2, bx + CS + 2):
