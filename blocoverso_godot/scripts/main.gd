@@ -17,6 +17,8 @@ var world: World
 var player: Player
 var camera: Camera3D
 var hl: MeshInstance3D
+## nuvens em blocos, acima do mundo (criadas em _start_world, liberadas em _leave_world)
+var clouds: MeshInstance3D = null
 var inv: Dictionary = {}
 var hot: Array = []
 var selected: int = 0
@@ -167,6 +169,8 @@ func _start_world(entry: Dictionary) -> void:
 	world = World.new()
 	add_child(world)
 	world.edits = _load_edits(sd)
+	clouds = _make_clouds()
+	add_child(clouds)
 	world.mat_water.set_shader_parameter("sky_color", Color(0.53, 0.77, 1.0))
 	_aplicar_agua()
 	player = Player.new(world)
@@ -192,6 +196,9 @@ func _leave_world() -> void:
 		remove_child(world)
 		world.free()
 		world = null
+	if clouds != null:
+		clouds.queue_free()
+		clouds = null
 	if fish != null:
 		fish.queue_free()
 		fish = null
@@ -237,6 +244,24 @@ func _set_hud(on: bool) -> void:
 
 
 # ---------------------------------------------------------------- ambiente
+## Altura das nuvens: acima do topo do relevo (CH = 64), para o jogador ver o ceu por baixo delas.
+const CLOUD_Y := 72.0
+
+
+## Nuvens em blocos: um plano grande com o shader de shaders/clouds.gdshader. Segue o jogador.
+func _make_clouds() -> MeshInstance3D:
+	var m := MeshInstance3D.new()
+	var plano := PlaneMesh.new()
+	plano.size = Vector2(420.0, 420.0)
+	m.mesh = plano
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/clouds.gdshader")
+	m.material_override = mat
+	m.position = Vector3(0.0, CLOUD_Y, 0.0)
+	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return m
+
+
 func _setup_environment() -> void:
 	var env := Environment.new()
 	env_ref = env
@@ -690,6 +715,9 @@ func _process(delta: float) -> void:
 	water_time += dt
 	world.mat_water.set_shader_parameter("time", water_time)
 	world.mat_leaves.set_shader_parameter("time", water_time)
+	if clouds != null:
+		clouds.position = Vector3(player.x, CLOUD_Y, player.z)
+		(clouds.material_override as ShaderMaterial).set_shader_parameter("time", water_time)
 	_update_hud(dt)
 	save_t += dt
 	if save_t > 6.0:
