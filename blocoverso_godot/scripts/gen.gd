@@ -18,8 +18,12 @@ const BR_OFF := 60
 const FAV_Z := 64
 const FAV_P := 8
 const FAV_N := 7
-const FAV_BAND_LO := 52
-const FAV_BAND_HI := 80
+## Favelas: poucas e espalhadas, nao um anel em volta da ilha. Cada zona de FAV_Z blocos tem uma
+## favela com chance FAV_CHANCE, a uma distancia da praia entre FAV_BAND_LO e FAV_BAND_HI
+## (perto ou longe, em qualquer lado da ilha).
+const FAV_CHANCE := 0.08
+const FAV_BAND_LO := 14
+const FAV_BAND_HI := 170
 const BIO_PLAINS := 0
 const BIO_FOREST := 1
 const BIO_DESERT := 2
@@ -345,9 +349,9 @@ static func favela_zone(zx: int, zz: int):
 	if known:
 		return hit
 	var out = null
-	if JsNoise.hash2(zx * 37 + 11, zz * 53 + 7) < 0.8:
+	if JsNoise.hash2(zx * 37 + 11, zz * 53 + 7) < FAV_CHANCE:
 		var sd: float = coast_dist(zx * FAV_Z + FAV_Z / 2, zz * FAV_Z + FAV_Z / 2)
-		if sd > FAV_BAND_LO - 30 and sd < FAV_BAND_HI + 30:
+		if sd >= FAV_BAND_LO and sd <= FAV_BAND_HI:
 			out = favela_lots(zx, zz)
 	cache_lock.lock()
 	fav_cache[k] = out
@@ -361,11 +365,15 @@ static func favela_lots(zx: int, zz: int) -> Dictionary:
 	var links: Array = []
 	var x0: int = zx * FAV_Z + 3
 	var z0: int = zz * FAV_Z + 3
+	# raio da aldeia em casas (2.4 a 3.4): cada favela tem um tamanho diferente, sempre finito
+	var raio: float = 2.4 + JsNoise.hash2(zx * 19 + 5, zz * 23 + 9)
 	for i in range(FAV_N):
 		var col: Array = []
 		grid.append(col)
 		for j in range(FAV_N):
 			col.append(null)
+			if Vector2(float(i) - 3.0, float(j) - 3.0).length() > raio:
+				continue
 			if JsNoise.hash2(zx * 131 + i * 17 + 3, zz * 97 + j * 29 + 5) < 0.2:
 				continue
 			var ox: int = x0 + i * FAV_P + floori(JsNoise.hash2(zx * 7 + i * 3, zz * 11 + j) * 2.0)
