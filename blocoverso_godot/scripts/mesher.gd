@@ -277,6 +277,8 @@ static func _face(c: Ctx, x: int, y: int, z: int, id: int, fi: int, B: Buf, col_
 	var slot: int = FACE_SLOT[fi]
 	var shade: float = FACE_SH[fi]
 	var opaque: bool = Blk.is_opaque(id)
+	# tronco: a copa em cima nao escurece o tronco (folha so faz sombra no chao e nas outras coisas)
+	var tronco: bool = id == Blk.LOG
 	var tile: int = Blk.tiles_of(id)[slot]
 	var base: int = B.p.size()
 	var sky: float = 1.0
@@ -287,7 +289,7 @@ static func _face(c: Ctx, x: int, y: int, z: int, id: int, fi: int, B: Buf, col_
 		var fx: int = clampi(x + nrm[0], 0, Gen.CS - 1)
 		var fz: int = clampi(z + nrm[2], 0, Gen.CS - 1)
 		var ct: int = col_top[fz * Gen.CS + fx]
-		if fy < ct:
+		if fy < ct and not tronco:
 			sky = maxf(0.22, 1.0 - float(ct - fy) * 0.16)
 		for L in lamps:
 			var dl: float = Vector3(L.x - (x + nrm[0]), L.y - (y + nrm[1]), L.z - (z + nrm[2])).length()
@@ -324,9 +326,13 @@ static func _face(c: Ctx, x: int, y: int, z: int, id: int, fi: int, B: Buf, col_
 		var o2: Vector3i = offs[2]
 		var ao: int = 3
 		if opaque:
-			var s1: int = 1 if Blk.is_opaque(_g(c, x + o0.x, y + o0.y, z + o0.z)) else 0
-			var s2: int = 1 if Blk.is_opaque(_g(c, x + o1.x, y + o1.y, z + o1.z)) else 0
-			var cn: int = 1 if Blk.is_opaque(_g(c, x + o2.x, y + o2.y, z + o2.z)) else 0
+			# tronco: folha ao redor nao conta como sombra da quina
+			var n0: int = _g(c, x + o0.x, y + o0.y, z + o0.z)
+			var n1: int = _g(c, x + o1.x, y + o1.y, z + o1.z)
+			var n2: int = _g(c, x + o2.x, y + o2.y, z + o2.z)
+			var s1: int = 1 if (Blk.is_opaque(n0) and not (tronco and Blk.is_foliage(n0))) else 0
+			var s2: int = 1 if (Blk.is_opaque(n1) and not (tronco and Blk.is_foliage(n1))) else 0
+			var cn: int = 1 if (Blk.is_opaque(n2) and not (tronco and Blk.is_foliage(n2))) else 0
 			ao = 0 if (s1 == 1 and s2 == 1) else 3 - (s1 + s2 + cn)
 		aoA[k] = ao
 		if id == Blk.WATER:
