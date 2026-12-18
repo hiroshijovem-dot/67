@@ -730,9 +730,13 @@ func _process(delta: float) -> void:
 	camera.rotation = Vector3(player.pitch, player.yaw, player.roll)
 	var dir: Vector3 = -camera.global_transform.basis.z
 	# na terceira pessoa a camera fica atras do olho; a mira continua saindo do olho
-	camera.position = _camera_terceira(olho, dir) if terceira else olho
+	var cam_pos: Vector3 = _camera_terceira(olho, dir) if terceira else olho
+	camera.position = cam_pos
 	target = world.raycast(olho, dir, 6.0)
 	if steve != null:
+		# encostado numa parede ou morro a camera fica colada no modelo e ele aparece torto: some nesse caso
+		steve.visible = terceira and cam_pos.distance_to(olho) > 1.3
+		steve.minerando = mouse_l and captured and not target.is_empty()
 		steve.atualizar(dt, player.x, player.y, player.z, player.yaw, player.pitch, Vector2(player.vx, player.vz).length(), player.on_ground)
 	hl.visible = captured and not target.is_empty()
 	if hl.visible:
@@ -854,6 +858,8 @@ func _break() -> void:
 	if y <= 0:
 		return
 	var id: int = target["id"]
+	if steve != null:
+		steve.balancar()
 	# buraco vazio: debaixo do mar, a agua de cima ou dos lados escorre para dentro (World._flow_tick)
 	world.set_block(target["x"], y, target["z"], Blk.AIR)
 	_add_item(id, 1)
@@ -877,6 +883,8 @@ func _place() -> void:
 		_say("Sem " + Blk.name_of(id) + " no inventário", 1.8)
 		return
 	inv[id] = int(inv[id]) - 1
+	if steve != null:
+		steve.balancar()
 	world.set_block(x, y, z, id)
 	_refresh_hotbar()
 

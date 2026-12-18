@@ -27,8 +27,18 @@ var braco_d: Node3D
 var braco_e: Node3D
 var perna_d: Node3D
 var perna_e: Node3D
+## duracao de um golpe do braco (ao quebrar ou colocar), em segundos
+const SWING := 0.3
+## velocidade de andar; acima dela a passada fica maior (corrida)
+const PASSO_CORRIDA := 4.3
+## braco direito esticado a frente enquanto quebra (radianos)
+const BRACO_MINERANDO := 1.25
 var fase: float = 0.0
 var andando: float = 0.0
+## segurando para quebrar: o braco direito fica estendido a frente e balanca
+var minerando: bool = false
+var golpe: float = 0.0
+var fase_braco: float = 0.0
 var _mat: StandardMaterial3D
 
 
@@ -60,12 +70,29 @@ func atualizar(dt: float, px: float, py: float, pz: float, yaw: float, pitch: fl
 	var alvo: float = 1.0 if (no_chao and vel > 0.4) else 0.0
 	andando = move_toward(andando, alvo, dt * 5.0)
 	fase += dt * minf(vel, 6.0) * 2.2
-	var balanco: float = sin(fase) * 0.9 * andando
+	# corrida: a passada fica maior quando passa da velocidade de andar
+	var amp: float = 0.9 * clampf(vel / PASSO_CORRIDA, 0.5, 1.5)
+	var balanco: float = sin(fase) * amp * andando
 	perna_d.rotation.x = balanco
 	perna_e.rotation.x = -balanco
-	braco_d.rotation.x = -balanco * 0.9
 	braco_e.rotation.x = balanco * 0.9
+	# braco direito: rotacao positiva em X leva o braco para a frente (lado -Z do personagem)
+	var braco: float = -balanco * 0.9
+	if minerando:
+		fase_braco += dt * 9.0
+		braco = BRACO_MINERANDO + sin(fase_braco) * 0.1
+	if golpe > 0.0:
+		golpe = maxf(0.0, golpe - dt)
+		var pico: float = sin((1.0 - golpe / SWING) * PI)
+		# quebrando, o golpe baixa o braco; colocando, ele vai para a frente
+		braco += (-0.5 if minerando else 1.3) * pico
+	braco_d.rotation.x = braco
 	cabeca.rotation.x = clampf(pitch, -1.1, 1.1)
+
+
+## Golpe do braco direito: chamado a cada clique de quebrar ou colocar.
+func balancar() -> void:
+	golpe = SWING
 
 
 func _pivo(pos_px: Vector3) -> Node3D:
