@@ -139,10 +139,13 @@ func _pele() -> ImageTexture:
 	img.fill_rect(Rect2i(24, 8, 8, 8), COR_CABELO)
 	img.fill_rect(Rect2i(0, 8, 24, 2), COR_CABELO)
 	# rosto (frente): barba por fazer nas duas ultimas linhas, olhos com cilios e iris roxa
-	# barba so no queixo e nas bordas do rosto, sem a faixa de bigode de antes
-	img.fill_rect(Rect2i(8, 15, 8, 1), COR_BARBA)
-	img.fill_rect(Rect2i(8, 14, 1, 1), COR_BARBA)
-	img.fill_rect(Rect2i(15, 14, 1, 1), COR_BARBA)
+	# barba escura cobrindo a parte de baixo do rosto, subindo um pouco nas bordas, como na foto
+	img.fill_rect(Rect2i(8, 14, 8, 2), COR_BARBA)
+	img.fill_rect(Rect2i(8, 13, 1, 1), COR_BARBA)
+	img.fill_rect(Rect2i(15, 13, 1, 1), COR_BARBA)
+	# costeletas: o cabelo desce um pouco nas laterais, perto das orelhas
+	img.fill_rect(Rect2i(8, 10, 1, 2), COR_CABELO)
+	img.fill_rect(Rect2i(15, 10, 1, 2), COR_CABELO)
 	# olhos simetricos, cada um 2x2 (colunas 9-10 e 13-14): cilios em cima; branco no canto de
 	# fora em cima, iris roxa, e pupila escura no canto de dentro de baixo, como no Minecraft
 	img.fill_rect(Rect2i(9, 10, 2, 1), COR_CILIO)
@@ -157,7 +160,7 @@ func _pele() -> ImageTexture:
 	img.fill_rect(Rect2i(14, 12, 1, 1), COR_IRIS)
 	# nariz com sombra leve, e boca escura por baixo dela
 	img.fill_rect(Rect2i(11, 13, 2, 1), COR_SOMBRA)
-	img.fill_rect(Rect2i(11, 14, 2, 1), COR_BOCA)
+	img.fill_rect(Rect2i(10, 14, 4, 1), COR_BOCA)
 	# corpo: camisa
 	img.fill_rect(Rect2i(16, 16, 24, 16), COR_CAMISA)
 	# bracos: manga curta de camisa (as 8 linhas do topo); o resto do braco e pele
