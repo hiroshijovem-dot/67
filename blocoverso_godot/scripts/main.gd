@@ -2,7 +2,6 @@ extends Node3D
 ## Blocoverso (Godot): cena principal. Liga mundo, jogador, camera, luz, ceu com nevoa,
 ## interface (no mesmo visual do style.css do site), controles e salvamento.
 
-const SAVE_PATH := "user://blocoverso_godot.json"
 const RD := 4
 const LOOK := 0.0022
 const HOT_DEFAULT := [1, 2, 3, 4, 5, 7, 9, 11, 6, 14]
@@ -50,24 +49,56 @@ var was_in_water: bool = false
 var sea_sound: SeaSound
 var fish: Fishes
 var last_splash_ms: int = -10000
+var menu: Menu
+var hud_layer: CanvasLayer
+var cur: Dictionary = {}        # entrada do mundo em jogo (id, nome, seed, arquivo)
+var in_world: bool = false
+var paused: bool = false
 
 
 func _ready() -> void:
-	var sd: Dictionary = _read_save()
+	# o que e fixo: ambiente, HUD, efeitos; o mundo e por entrada no menu
+	_setup_environment()
+	hl = _make_highlight()
+	add_child(hl)
+	hl.visible = false
+	_setup_hud()
+	_setup_fx()
+	sea_sound = SeaSound.new()
+	add_child(sea_sound)
+	var ml := CanvasLayer.new()
+	ml.layer = 10
+	add_child(ml)
+	menu = Menu.new()
+	ml.add_child(menu)
+	menu.setup(mono_reg, mono_bold)
+	menu.play_requested.connect(_start_world)
+	menu.resume_requested.connect(_resume)
+	menu.exit_requested.connect(_leave_world)
+	menu.quit_requested.connect(_quit_game)
+	_set_hud(false)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	menu.show_main()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and in_world:
+		_save()
+
+
+## Entra num mundo: carrega o save (ou comeca um novo), gera em volta do jogador e tira o menu.
+func _start_world(entry: Dictionary) -> void:
+	cur = entry
+	var sd: Dictionary = Saves.data(entry)
 	# edicoes de outro layout de mundo cairiam no lugar errado: guarda backup e zera
 	if sd.get("world", "") != WORLD_TAG and sd.get("edits") is Dictionary and not sd["edits"].is_empty():
 		_backup_save(sd)
 		sd["edits"] = {}
-	if sd.has("seed"):
-		seed_val = int(sd["seed"])
-	else:
-		randomize()
-		seed_val = randi() % 1000000000
+	seed_val = int(entry["seed"])
 	JsNoise.seed = seed_val
 	Gen.island = ISLAND_TEST
 	Gen.reset_caches()
 	_load_inventory(sd)
-	_setup_environment()
 	world = World.new()
 	add_child(world)
 	world.edits = _load_edits(sd)
@@ -77,21 +108,65 @@ func _ready() -> void:
 	# gera os chunks e as malhas em volta do jogador antes do primeiro quadro (senao ele cai no vazio)
 	world.load_now(player.x, player.z, 3)
 	world.build_now(player.x, player.z, 2)
-	hl = _make_highlight()
-	add_child(hl)
 	fish = Fishes.new(world)
 	add_child(fish)
-	_setup_hud()
-	_setup_fx()
-	sea_sound = SeaSound.new()
-	add_child(sea_sound)
 	_refresh_hotbar()
+	in_world = true
+	paused = false
+	_set_hud(true)
+	menu.hide_menu()
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	_save()
+
+
+## Salva e volta ao menu inicial, liberando o mundo da memoria.
+func _leave_world() -> void:
+	_save()
+	if world != null:
+		remove_child(world)
+		world.free()
+		world = null
+	if fish != null:
+		fish.queue_free()
+		fish = null
+	player = null
+	if inv_open:
+		_close_inv(false)
+	in_world = false
+	paused = false
+	hl.visible = false
+	under = false
+	under_rect.visible = false
+	was_in_water = false
+	sea_sound.set_under(false)
+	env_ref.fog_light_color = Color(0.53, 0.77, 1.0)
+	env_ref.fog_depth_begin = 40.0
+	env_ref.fog_depth_end = 90.0
+	_set_hud(false)
+	menu.show_main()
+
+
+func _pause() -> void:
+	paused = true
+	mouse_l = false
+	mouse_r = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	menu.show_pause()
+
+
+func _resume() -> void:
+	paused = false
+	menu.hide_menu()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
-func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_CLOSE_REQUEST and world != null:
-		_save()
+func _quit_game() -> void:
+	_save()
+	get_tree().quit()
+
+
+func _set_hud(on: bool) -> void:
+	hud_layer.visible = on
 
 
 # ---------------------------------------------------------------- ambiente
@@ -227,6 +302,7 @@ func _setup_hud() -> void:
 	_fonts()
 	var cl := CanvasLayer.new()
 	add_child(cl)
+	hud_layer = cl
 	# coordenadas no canto superior esquerdo (#hud)
 	info_label = _label(13, false, 1)
 	info_label.position = Vector2(10, 8)
@@ -514,6 +590,8 @@ func _splash(x: float, y: float, z: float, s: float) -> void:
 
 # ---------------------------------------------------------------- quadro
 func _process(delta: float) -> void:
+	if not in_world or paused:
+		return
 	var dt: float = minf(0.1, delta)
 	var captured: bool = Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	var prev_vy: float = player.vy
@@ -560,6 +638,8 @@ func _process(delta: float) -> void:
 
 # ---------------------------------------------------------------- controles
 func _unhandled_input(event: InputEvent) -> void:
+	if not in_world:
+		return
 	if event is InputEventMouseMotion:
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 			var rel: Vector2 = (event as InputEventMouseMotion).relative
@@ -601,8 +681,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif k == KEY_ESCAPE:
 				_close_inv(false)
 			return
+		if paused:
+			if k == KEY_ESCAPE:
+				_resume()
+			return
 		if k == KEY_ESCAPE:
-			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			_pause()
 		elif k == KEY_E:
 			_open_inv()
 		elif k == KEY_F:
@@ -676,19 +760,6 @@ func _pick() -> void:
 
 
 # ---------------------------------------------------------------- salvamento
-func _read_save() -> Dictionary:
-	if not FileAccess.file_exists(SAVE_PATH):
-		return {}
-	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
-	if f == null:
-		return {}
-	var parsed = JSON.parse_string(f.get_as_text())
-	f.close()
-	if typeof(parsed) == TYPE_DICTIONARY:
-		return parsed
-	return {}
-
-
 func _backup_save(sd: Dictionary) -> void:
 	var f := FileAccess.open(BACKUP_PATH, FileAccess.WRITE)
 	if f != null:
@@ -727,7 +798,7 @@ func _load_edits(sd: Dictionary) -> Dictionary:
 
 
 func _save() -> void:
-	if world == null:
+	if world == null or cur.is_empty():
 		return
 	var ed: Dictionary = {}
 	for ck in world.edits:
@@ -739,7 +810,4 @@ func _save() -> void:
 	for k in inv:
 		iv[str(k)] = inv[k]
 	var data: Dictionary = {"world": WORLD_TAG, "seed": seed_val, "edits": ed, "inv": iv, "hot": hot}
-	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
-	if f != null:
-		f.store_string(JSON.stringify(data))
-		f.close()
+	Saves.write(cur, data)

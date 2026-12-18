@@ -22,6 +22,9 @@ func _initialize() -> void:
 
 func _process(_delta: float) -> bool:
 	frames += 1
+	# o jogo abre no menu: entra num mundo de teste (semente fixa, nao aparece na lista)
+	if frames == 5:
+		main_node._start_world({"id": "captura", "nome": "captura", "seed": 12345, "arquivo": "user://captura_teste.json", "ultimo": 0})
 	# posicao opcional: x z altura pitch yaw (aplicada depois de alguns quadros)
 	if frames == 30 and OS.get_cmdline_user_args().size() > 2:
 		var a: PackedStringArray = OS.get_cmdline_user_args()
