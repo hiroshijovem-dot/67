@@ -287,9 +287,18 @@ static func _tri(B: Buf, a: int, b: int, c: int, n: Vector3) -> void:
 		B.idx.append_array([a, b, c])
 
 
-## Alga: dois planos cruzados por bloco, com a textura do tile 24 e cor por coluna (como no site).
-# cores das algas: verde, verde-azulada, vermelha, roxa, amarelada
-const ALGA_TINT := [Color(1.0, 1.05, 0.95), Color(0.45, 1.25, 1.15), Color(2.4, 0.7, 0.5), Color(1.5, 0.6, 2.2), Color(2.0, 1.9, 0.35)]
+## Alga: dois planos cruzados por bloco, com a textura do tile 31 (cinza) tingida por mancha de cor.
+# cores das algas (tons multiplicados pela textura cinza)
+const ALGA_TINT := [
+	Color(0.55, 1.0, 0.4),   # verde
+	Color(0.3, 0.95, 0.85),  # verde-azulada
+	Color(1.0, 0.3, 0.22),   # vermelha
+	Color(1.0, 0.35, 0.75),  # rosa
+	Color(0.62, 0.35, 1.0),  # roxa
+	Color(1.0, 0.92, 0.3),   # amarela
+	Color(1.0, 0.55, 0.2),   # laranja
+	Color(0.35, 0.6, 1.0),   # azul
+]
 
 static func _algae(B: Buf, bx: int, bz: int, x: int, y: int, z: int) -> void:
 	var x0: float = float(bx + x)
@@ -300,7 +309,7 @@ static func _algae(B: Buf, bx: int, bz: int, x: int, y: int, z: int) -> void:
 	var wz: int = bz + z
 	var shade: float = 0.8 + JsNoise.hash2(wx * 3 + 1, wz * 5 + 7) * 0.3
 	# cor por mancha (4x4 blocos): cada trecho de alga tem a sua cor
-	var pk: int = mini(4, floori(JsNoise.hash2(floori(float(wx) / 4.0) * 5 + 3, floori(float(wz) / 4.0) * 7 + 1) * 5.0))
+	var pk: int = mini(ALGA_TINT.size() - 1, floori(JsNoise.hash2(floori(float(wx) / 4.0) * 5 + 3, floori(float(wz) / 4.0) * 7 + 1) * float(ALGA_TINT.size())))
 	var tint: Color = ALGA_TINT[pk]
 	var col := Color(shade * tint.r, shade * tint.g, shade * tint.b, 1.0)
 	var quads := [[x0, z0, x0 + 1.0, z0 + 1.0], [x0 + 1.0, z0, x0, z0 + 1.0]]
@@ -310,10 +319,10 @@ static func _algae(B: Buf, bx: int, bz: int, x: int, y: int, z: int) -> void:
 		B.p.append(Vector3(q[2], y0, q[3]))
 		B.p.append(Vector3(q[2], y1, q[3]))
 		B.p.append(Vector3(q[0], y1, q[1]))
-		B.uv.append(Atlas.tile_uv(24, 0.0, 0.0))
-		B.uv.append(Atlas.tile_uv(24, 1.0, 0.0))
-		B.uv.append(Atlas.tile_uv(24, 1.0, 1.0))
-		B.uv.append(Atlas.tile_uv(24, 0.0, 1.0))
+		B.uv.append(Atlas.tile_uv(31,0.0, 0.0))
+		B.uv.append(Atlas.tile_uv(31,1.0, 0.0))
+		B.uv.append(Atlas.tile_uv(31,1.0, 1.0))
+		B.uv.append(Atlas.tile_uv(31,0.0, 1.0))
 		for k in range(4):
 			B.n.append(Vector3.UP)
 			B.c.append(col)
