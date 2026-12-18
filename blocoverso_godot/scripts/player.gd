@@ -85,6 +85,11 @@ func wave_amp(px: float, pz: float) -> float:
 	var depth: int = 0
 	var bx: int = floori(px)
 	var bz: int = floori(pz)
+	# igual ao shader: perto da terra a agua fica parada
+	for dx in range(-1, 2):
+		for dz in range(-1, 2):
+			if Blk.is_opaque(world.get_block(bx + dx, Gen.SEA, bz + dz)):
+				return 0.0
 	while depth < 10 and world.get_block(bx, Gen.SEA - depth, bz) == Blk.WATER:
 		depth += 1
 	var dd: float = minf(1.0, float(depth) / 6.0)

@@ -78,6 +78,9 @@ void vertex() {
 		// mar aberto: ondas altas; perto da praia: menores (a onda diminui na raso)
 		float deep = 0.25 + 0.75 * COLOR.a;
 		w_amp = (0.45 + 0.55 * deep) * UV2.y * (1.0 + 0.6 * wind);
+		// na borda com a terra a agua fica presa ao bloco: sem onda onde ha terra ao lado
+		// (a malha marca isso na espuma, UV2.x > 0 quando um vizinho do vertice e bloco solido)
+		w_amp *= 1.0 - smoothstep(0.0, 0.3, UV2.x);
 		// so a altura vai no vertice (silhueta); a normal de cada pixel e calculada no fragmento
 		vec2 info;
 		float h = swell_h(wp.xz, time, w_amp, info);
