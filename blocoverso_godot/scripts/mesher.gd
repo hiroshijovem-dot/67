@@ -74,6 +74,25 @@ static func _blk(world, data: PackedByteArray, bx: int, bz: int, x: int, y: int,
 	return world.get_block(bx + x, y, bz + z)
 
 
+## Profundidade da agua de uma coluna: blocos de agua a partir do nivel do mar, ate 10. 0 se nao tem agua.
+static func _sea_depth(world, data: PackedByteArray, bx: int, bz: int, cx: int, cz: int, dcache: Array) -> float:
+	var inside: bool = cx >= 0 and cx < Gen.CS and cz >= 0 and cz < Gen.CS
+	var ci: int = cz * Gen.CS + cx
+	if inside and float(dcache[ci]) >= 0.0:
+		return float(dcache[ci])
+	var d: float = 0.0
+	if _blk(world, data, bx, bz, cx, Gen.SEA, cz) == Blk.WATER:
+		var yy: int = Gen.SEA
+		var n: int = 0
+		while yy >= 0 and n < 10 and _blk(world, data, bx, bz, cx, yy, cz) == Blk.WATER:
+			n += 1
+			yy -= 1
+		d = float(n)
+	if inside:
+		dcache[ci] = d
+	return d
+
+
 ## Distancia (em blocos) da coluna ate a agua do mar mais proxima, ate 6 blocos (wetOf do site).
 static func _wet(world, data: PackedByteArray, bx: int, bz: int, x: int, z: int) -> float:
 	var best: int = 49
@@ -117,6 +136,10 @@ static func build(world, cd: ChunkData) -> Array:
 	var wet: Array = []
 	wet.resize(Gen.CS * Gen.CS)
 	wet.fill(-1.0)
+	# cache da profundidade da agua por coluna (-1 = ainda nao calculado)
+	var dcache: Array = []
+	dcache.resize(Gen.CS * Gen.CS)
+	dcache.fill(-1.0)
 	for y in range(0, top + 1):
 		for z in range(Gen.CS):
 			for x in range(Gen.CS):
@@ -140,11 +163,11 @@ static func build(world, cd: ChunkData) -> Array:
 					else:
 						if nid == id or Blk.is_opaque(nid):
 							continue
-					_face(world, data, bx, bz, x, y, z, id, fi, B, col_top, lamps, bio_arr, sea_type, wet)
+					_face(world, data, bx, bz, x, y, z, id, fi, B, col_top, lamps, bio_arr, sea_type, wet, dcache)
 	return [bo, bt, bw, ba]
 
 
-static func _face(world, data: PackedByteArray, bx: int, bz: int, x: int, y: int, z: int, id: int, fi: int, B: Buf, col_top: PackedInt32Array, lamps: Array, bio_arr: PackedByteArray, sea_type: PackedByteArray, wet: Array) -> void:
+static func _face(world, data: PackedByteArray, bx: int, bz: int, x: int, y: int, z: int, id: int, fi: int, B: Buf, col_top: PackedInt32Array, lamps: Array, bio_arr: PackedByteArray, sea_type: PackedByteArray, wet: Array, dcache: Array) -> void:
 	var fc: Array = FACE_C[fi]
 	var nrm: Array = FACE_N[fi]
 	var slot: int = FACE_SLOT[fi]
@@ -175,15 +198,9 @@ static func _face(world, data: PackedByteArray, bx: int, bz: int, x: int, y: int
 					for dx in range(-2, 3):
 						if _blk(world, data, bx, bz, ox + dx, oy + dy, oz + dz) == Blk.LAVA:
 							glow = maxf(glow, 1.0 - sqrt(float(dx * dx + dy * dy + dz * dz)) / 3.2)
-	var wdepth: int = 0
 	var lower: bool = false
 	if id == Blk.WATER:
 		lower = _blk(world, data, bx, bz, x, y + 1, z) != Blk.WATER
-		var yy: int = y - 1
-		wdepth = 1
-		while yy >= 0 and wdepth < 10 and _blk(world, data, bx, bz, x, yy, z) == Blk.WATER:
-			wdepth += 1
-			yy -= 1
 	var col_i: int = z * Gen.CS + x
 	var sea: int = sea_type[col_i]
 	var aoA: Array = [0, 0, 0, 0]
@@ -210,7 +227,12 @@ static func _face(world, data: PackedByteArray, bx: int, bz: int, x: int, y: int
 				var a2: int = 1 if Blk.is_opaque(_blk(world, data, bx, bz, x + o1.x, y, z + o1.z)) else 0
 				var a3: int = 1 if Blk.is_opaque(_blk(world, data, bx, bz, x + o2.x, y, z + o2.z)) else 0
 				foam = minf(1.0, float(a1 + a2 + a3) * 0.65)
-			var dd: float = minf(1.0, float(wdepth) / 6.0)
+			# profundidade suavizada: media das 4 colunas em volta do vertice, sem degraus no fundo
+			var dsum: float = 0.0
+			for ox2 in [-1, 0]:
+				for oz2 in [-1, 0]:
+					dsum += _sea_depth(world, data, bx, bz, x + v[0] + ox2, z + v[2] + oz2, dcache)
+			var dd: float = minf(1.0, dsum / 4.0 / 6.0)
 			var sh2: float = 1.0 if fi == 3 else 0.82
 			var colr: Color = (SEA_SH[sea] as Color).lerp(SEA_DP[sea] as Color, dd) * sh2
 			B.c.append(Color(colr.r, colr.g, colr.b, dd))

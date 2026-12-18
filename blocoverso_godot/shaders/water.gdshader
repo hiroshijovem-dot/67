@@ -3,46 +3,86 @@ render_mode cull_disabled, depth_draw_opaque, specular_schlick_ggx;
 
 // COLOR.rgb = cor do mar (bioma e profundidade), COLOR.a = profundidade (0 raso, 1 fundo)
 // UV2.x = espuma (perto de areia e pedra), UV2.y = rugosidade do bioma
+//
+// Duas escalas de onda:
+//  - ondas longas, no vertice: frequencia baixa para nao aliasar na grade de blocos
+//    (com um vertice por bloco, frequencia alta vira o xadrez que aparecia antes);
+//  - ondulacao fina, por pixel no fragmento: so mexe na normal, some de longe.
 uniform float time = 0.0;
 uniform float wind = 0.0;
 uniform vec3 sky_color : source_color = vec3(0.53, 0.77, 1.0);
 
 varying vec3 w_pos;
+varying vec3 w_n;
+varying float w_top;
+varying float w_amp;
 
-// ondas: soma de senos em direcoes diferentes; devolve altura e gradiente
-void wave(vec2 p, float t, out float h, out vec2 g) {
-	float a1 = p.x * 0.9 + p.y * 0.35 + t * 1.3;
-	float a2 = p.x * 0.4 - p.y * 0.8 + t * 0.9;
-	float a3 = p.x * 2.1 + p.y * 1.7 + t * 2.4;
-	float a4 = p.x * 3.7 - p.y * 2.9 + t * 3.1;
-	h = 0.55 * sin(a1) + 0.35 * sin(a2) + 0.25 * sin(a3) + 0.12 * sin(a4);
+// ondas longas (rad por bloco de 0.09 a 0.31): altura e gradiente
+void long_wave(vec2 p, float t, out float h, out vec2 g) {
+	float a1 = p.x * 0.20 + p.y * 0.08 + t * 1.1;
+	float a2 = p.x * 0.09 - p.y * 0.19 + t * 0.8;
+	float a3 = p.x * 0.31 + p.y * 0.27 + t * 1.5;
+	h = 0.55 * sin(a1) + 0.35 * sin(a2) + 0.25 * sin(a3);
 	g = vec2(
-		0.55 * 0.9 * cos(a1) + 0.35 * 0.4 * cos(a2) + 0.25 * 2.1 * cos(a3) + 0.12 * 3.7 * cos(a4),
-		0.55 * 0.35 * cos(a1) - 0.35 * 0.8 * cos(a2) + 0.25 * 1.7 * cos(a3) - 0.12 * 2.9 * cos(a4));
+		0.55 * 0.20 * cos(a1) + 0.35 * 0.09 * cos(a2) + 0.25 * 0.31 * cos(a3),
+		0.55 * 0.08 * cos(a1) - 0.35 * 0.19 * cos(a2) + 0.25 * 0.27 * cos(a3));
+}
+
+// ondulacao fina (so gradiente, usada na normal de cada pixel)
+// frequencias baixas (comprimento de 4 a 7 blocos): acima disso vira moire com a grade
+void ripple(vec2 p, float t, out vec2 g) {
+	float a1 = p.x * 0.9 + p.y * 0.4 + t * 2.2;
+	float a2 = p.x * 0.5 - p.y * 1.1 + t * 1.7;
+	float a3 = p.x * 1.5 + p.y * 1.2 + t * 3.3;
+	g = vec2(
+		0.5 * 0.9 * cos(a1) + 0.3 * 0.5 * cos(a2) + 0.12 * 1.5 * cos(a3),
+		0.5 * 0.4 * cos(a1) - 0.3 * 1.1 * cos(a2) + 0.12 * 1.2 * cos(a3));
 }
 
 void vertex() {
-	float deep = 0.25 + 0.75 * COLOR.a;
-	float amp = (0.05 + 0.12 * deep) * UV2.y * (1.0 + 0.6 * wind);
-	w_pos = VERTEX;
-	if (NORMAL.y > 0.5) {
+	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	w_top = step(0.5, NORMAL.y);
+	w_n = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	w_amp = 0.0;
+	if (w_top > 0.5) {
+		// so a altura vai no vertice (silhueta); a normal das ondas e calculada por pixel
+		float deep = 0.25 + 0.75 * COLOR.a;
+		w_amp = (0.05 + 0.12 * deep) * UV2.y * (1.0 + 0.6 * wind);
 		float h;
 		vec2 g;
-		// frequencia mais baixa que o bloco: ondas longas, sem o padrao de grade
-		wave(VERTEX.xz * 0.45, time, h, g);
-		VERTEX.y += amp * h;
-		NORMAL = normalize(vec3(-amp * 0.45 * g.x, 1.0, -amp * 0.45 * g.y));
-		w_pos = VERTEX;
+		long_wave(wp.xz, time, h, g);
+		VERTEX.y += w_amp * h;
+		wp.y += w_amp * h;
 	}
+	w_pos = wp;
 }
 
 void fragment() {
-	// espuma: faixa branca na praia, pulsando e correndo
+	// normal por pixel: sem ela, a normal interpolada entre os cantos de cada bloco faz faixas (xadrez)
+	vec3 nw = w_n;
+	if (w_top > 0.5) {
+		float h;
+		vec2 gl;
+		long_wave(w_pos.xz, time, h, gl);
+		vec3 nl = vec3(-w_amp * 0.5 * gl.x, 1.0, -w_amp * 0.5 * gl.y);
+		// ondulacao fina, so perto (de longe vira media e some)
+		vec2 gr;
+		ripple(w_pos.xz, time, gr);
+		float dist = length(VERTEX);
+		float fade = clamp(1.0 - (dist - 10.0) / 45.0, 0.0, 1.0);
+		float k = 0.10 * UV2.y * fade;
+		nw = normalize(nl + vec3(-k * gr.x, 0.0, -k * gr.y));
+	}
+	NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
+
+	// espuma: faixa branca na praia, pulsando e correndo, com falhas irregulares
 	float pulse = 0.65 + 0.35 * sin(time * 2.0 + w_pos.x * 3.0 + w_pos.z * 2.0);
-	float foam = clamp(UV2.x, 0.0, 1.0) * pulse;
-	// brilho que oscila: pequenas variacoes de cor em cima da superficie
-	float shim = 0.5 + 0.5 * sin(w_pos.x * 1.6 + time * 1.7) * sin(w_pos.z * 1.3 - time * 1.3);
-	vec3 col = COLOR.rgb * (0.9 + 0.2 * shim);
+	// (sem produto de senos em x e z: isso desenha um xadrez de blocos)
+	float breakup = 0.75 + 0.25 * sin(w_pos.x * 1.7 + time * 1.4 + sin(w_pos.z * 1.1 + time) * 1.2);
+	float foam = clamp(UV2.x, 0.0, 1.0) * pulse * breakup;
+	// brilho que oscila: pequenas variacoes de cor, em faixas tortas e longas
+	float shim = 0.5 + 0.5 * sin(w_pos.x * 0.6 + time * 0.9 + sin(w_pos.z * 0.45 - time * 0.7) * 1.5);
+	vec3 col = COLOR.rgb * (0.95 + 0.1 * shim);
 	col = mix(col, vec3(0.96, 0.99, 1.0), foam);
 	// reflexo do ceu: mais forte de longe (angulo rasante)
 	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
