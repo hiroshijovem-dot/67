@@ -15,6 +15,7 @@ const COR_CAMISA := Color8(44, 170, 176)
 const COR_CALCA := Color8(64, 54, 160)
 const COR_BOTA := Color8(92, 96, 104)
 const COR_BOCA := Color8(96, 52, 38)
+const COR_SOMBRA := Color8(160, 100, 72)
 
 var cabeca: Node3D
 var braco_d: Node3D
@@ -138,13 +139,17 @@ func _pele() -> ImageTexture:
 	img.fill_rect(Rect2i(0, 8, 24, 2), COR_CABELO)
 	# rosto (frente): barba por fazer nas duas ultimas linhas, olhos com cilios e iris roxa
 	img.fill_rect(Rect2i(8, 14, 8, 2), COR_BARBA)
-	img.fill_rect(Rect2i(10, 10, 2, 1), COR_CILIO)
+	# olhos simetricos em torno do centro da frente (colunas 9-10 e 13-14): cilios em cima,
+	# branco por fora e iris roxa por dentro, cada olho com 2x2 pixels
+	img.fill_rect(Rect2i(9, 10, 2, 1), COR_CILIO)
 	img.fill_rect(Rect2i(13, 10, 2, 1), COR_CILIO)
-	img.fill_rect(Rect2i(10, 11, 1, 2), COR_OLHO)
-	img.fill_rect(Rect2i(11, 11, 1, 2), COR_IRIS)
+	img.fill_rect(Rect2i(9, 11, 1, 2), COR_OLHO)
+	img.fill_rect(Rect2i(10, 11, 1, 2), COR_IRIS)
 	img.fill_rect(Rect2i(13, 11, 1, 2), COR_IRIS)
 	img.fill_rect(Rect2i(14, 11, 1, 2), COR_OLHO)
-	img.fill_rect(Rect2i(11, 14, 3, 1), COR_BOCA)
+	# nariz com sombra leve, e boca escura por baixo dela
+	img.fill_rect(Rect2i(11, 13, 2, 1), COR_SOMBRA)
+	img.fill_rect(Rect2i(11, 14, 2, 1), COR_BOCA)
 	# corpo: camisa
 	img.fill_rect(Rect2i(16, 16, 24, 16), COR_CAMISA)
 	# bracos: manga curta de camisa (as 8 linhas do topo); o resto do braco e pele
