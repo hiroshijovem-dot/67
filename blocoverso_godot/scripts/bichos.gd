@@ -1,7 +1,7 @@
 class_name Bichos
 extends Node3D
 ## Bichinhos de bloco que andam pelo mundo (so visual, sem colisao):
-## porcos, ovelhas e vacas na grama; coelhos na neve; camelos na areia do deserto.
+## porcos, ovelhas, vacas e galinhas na grama; coelhos na neve; camelos na areia do deserto.
 ## Nascem no bioma certo, perto do jogador, e somem quando ficam longe.
 ## Cada um tem corpo, cabeca e quatro patas: as patas balancam quando anda e a cabeca abaixa para pastar quando para.
 
@@ -16,6 +16,7 @@ const OVELHA := 1
 const VACA := 2
 const COELHO := 3
 const CAMELO := 4
+const GALINHA := 5
 ## medidas e cores de cada tipo. quadril/perna: altura e comprimento das patas;
 ## cabeca/cabeca_pos: tamanho e lugar da cabeca; pescoco/pescoco_pos: caixa do pescoco (zero = sem pescoco)
 const ESPECIES: Array = [
@@ -44,6 +45,11 @@ const ESPECIES: Array = [
 		"pescoco": Vector3(0.3, 0.6, 0.3), "pescoco_pos": Vector3(0.0, 1.2, -0.62),
 		"orelhas": false, "corcova": true, "manchas": false,
 		"cor_corpo": Color(0.84, 0.7, 0.46), "cor_cabeca": Color(0.86, 0.72, 0.48), "cor_pata": Color(0.62, 0.48, 0.3), "cor_manchas": Color(0.1, 0.08, 0.08)},
+	{"corpo": Vector3(0.36, 0.34, 0.42), "quadril": 0.2, "perna": 0.2,
+		"cabeca": Vector3(0.24, 0.26, 0.24), "cabeca_pos": Vector3(0.0, 0.62, -0.26),
+		"pescoco": Vector3.ZERO, "pescoco_pos": Vector3.ZERO,
+		"orelhas": false, "corcova": false, "manchas": false, "crista": true, "bico": true,
+		"cor_corpo": Color(1.0, 0.99, 0.96), "cor_cabeca": Color(1.0, 0.99, 0.96), "cor_pata": Color(0.95, 0.6, 0.2), "cor_manchas": Color(0.1, 0.08, 0.08)},
 ]
 
 var world
@@ -110,6 +116,10 @@ func _monta(no: Node3D, t: int) -> Dictionary:
 	if e["orelhas"]:
 		for lado in [-1.0, 1.0]:
 			_caixa(cab, Vector3(lado * tc.x * 0.25, tc.y * 0.5 + 0.12, 0.02), Vector3(0.08, 0.26, 0.05), _material(cor_cabeca))
+	if e.get("crista", false):
+		_caixa(cab, Vector3(0.0, tc.y * 0.5 + 0.05, -0.02), Vector3(0.05, 0.1, 0.12), _material(Color(0.85, 0.12, 0.12)))
+	if e.get("bico", false):
+		_caixa(cab, Vector3(0.0, -0.02, -tc.z * 0.5 - 0.03), Vector3(0.08, 0.06, 0.06), _material(Color(1.0, 0.7, 0.2)))
 	# patas em quatro quadris, cada uma com a sua articulacao
 	var patas: Array = []
 	var qx: float = corpo.x * 0.32
@@ -200,11 +210,13 @@ func _escolhe_tipo(bio: int) -> int:
 	if bio != Gen.BIO_PLAINS and bio != Gen.BIO_FOREST:
 		return -1
 	var s: float = randf()
-	if s < 0.4:
+	if s < 0.3:
 		return PORCO
-	if s < 0.7:
+	if s < 0.55:
 		return OVELHA
-	return VACA
+	if s < 0.75:
+		return VACA
+	return GALINHA
 
 
 ## Bloco onde cada especie anda: grama, neve ou areia.
