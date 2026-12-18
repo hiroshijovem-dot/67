@@ -577,7 +577,7 @@ func _setup_fx() -> void:
 	add_child(cl)
 	under_rect = ColorRect.new()
 	under_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	under_rect.color = Color(0.05, 0.32, 0.5, 0.3)
+	under_rect.color = Color(0.03, 0.28, 0.46, 0.36)
 	under_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	under_rect.visible = false
 	cl.add_child(under_rect)
@@ -600,9 +600,9 @@ func _water_fx(prev_vy: float) -> void:
 		under = under_now
 		under_rect.visible = under
 		sea_sound.set_under(under)
-		env_ref.fog_light_color = Color(0.1, 0.38, 0.55) if under else Color(0.53, 0.77, 1.0)
-		env_ref.fog_depth_begin = 5.0 if under else 40.0
-		env_ref.fog_depth_end = 26.0 if under else 90.0
+		env_ref.fog_light_color = Color(0.08, 0.34, 0.5) if under else Color(0.53, 0.77, 1.0)
+		env_ref.fog_depth_begin = 4.0 if under else 40.0
+		env_ref.fog_depth_end = 22.0 if under else 90.0
 
 
 func _splash(x: float, y: float, z: float, s: float) -> void:
