@@ -304,7 +304,6 @@ static func _algae(B: Buf, bx: int, bz: int, x: int, y: int, z: int) -> void:
 	var x0: float = float(bx + x)
 	var z0: float = float(bz + z)
 	var y0: float = float(y)
-	var y1: float = float(y + 1)
 	var wx: int = bx + x
 	var wz: int = bz + z
 	var shade: float = 0.8 + JsNoise.hash2(wx * 3 + 1, wz * 5 + 7) * 0.3
@@ -312,18 +311,50 @@ static func _algae(B: Buf, bx: int, bz: int, x: int, y: int, z: int) -> void:
 	var pk: int = mini(ALGA_TINT.size() - 1, floori(JsNoise.hash2(floori(float(wx) / 4.0) * 5 + 3, floori(float(wz) / 4.0) * 7 + 1) * float(ALGA_TINT.size())))
 	var tint: Color = ALGA_TINT[pk]
 	var col := Color(shade * tint.r, shade * tint.g, shade * tint.b, 1.0)
-	var quads := [[x0, z0, x0 + 1.0, z0 + 1.0], [x0 + 1.0, z0, x0, z0 + 1.0]]
-	for q in quads:
-		var b: int = B.p.size()
-		B.p.append(Vector3(q[0], y0, q[1]))
-		B.p.append(Vector3(q[2], y0, q[3]))
-		B.p.append(Vector3(q[2], y1, q[3]))
-		B.p.append(Vector3(q[0], y1, q[1]))
-		B.uv.append(Atlas.tile_uv(31,0.0, 0.0))
-		B.uv.append(Atlas.tile_uv(31,1.0, 0.0))
-		B.uv.append(Atlas.tile_uv(31,1.0, 1.0))
-		B.uv.append(Atlas.tile_uv(31,0.0, 1.0))
-		for k in range(4):
-			B.n.append(Vector3.UP)
-			B.c.append(col)
-		B.idx.append_array([b, b + 1, b + 2, b, b + 2, b + 3])
+	# forma por bloco (4 variantes): cruz, mata de 3 faixas, tufo solto e leque.
+	# Cada uma tem altura do topo e posicao proprias, e a textura pode ser espelhada.
+	var kind: int = mini(3, floori(JsNoise.hash2(wx * 13 + 5, wz * 17 + 3) * 4.0))
+	var top: float = y0 + 0.6 + 0.4 * JsNoise.hash2(wx * 7 + 9, wz * 3 + 11)
+	var cx: float = x0 + 0.5 + (JsNoise.hash2(wx * 19 + 2, wz * 23 + 4) - 0.5) * 0.3
+	var cz: float = z0 + 0.5 + (JsNoise.hash2(wx * 29 + 6, wz * 31 + 8) - 0.5) * 0.3
+	var ang: float = JsNoise.hash2(wx * 43 + 3, wz * 47 + 9) * TAU
+	var flip: bool = JsNoise.hash2(wx * 37 + 1, wz * 41 + 5) < 0.5
+	match kind:
+		0:
+			_vquad(B, x0, z0, x0 + 1.0, z0 + 1.0, y0, top, col, flip)
+			_vquad(B, x0 + 1.0, z0, x0, z0 + 1.0, y0, top, col, not flip)
+		1:
+			for k in range(3):
+				var a: float = ang + float(k) * PI / 3.0
+				_vquad_c(B, cx, cz, a, 0.5, y0, top, col, flip)
+		2:
+			_vquad_c(B, cx, cz, ang, 0.42, y0, top * 0.85, col, flip)
+		3:
+			_vquad_c(B, cx, cz, ang, 0.36, y0, top, col, flip)
+			_vquad_c(B, cx, cz, ang + 0.9, 0.36, y0, top, col, not flip)
+
+
+# faixa vertical entre (ax, az) e (bx, bz), da altura y0 a y1, com a textura da alga
+static func _vquad(B: Buf, ax: float, az: float, bx: float, bz: float, y0: float, y1: float, col: Color, flip: bool) -> void:
+	var b: int = B.p.size()
+	B.p.append(Vector3(ax, y0, az))
+	B.p.append(Vector3(bx, y0, bz))
+	B.p.append(Vector3(bx, y1, bz))
+	B.p.append(Vector3(ax, y1, az))
+	var u0: float = 1.0 if flip else 0.0
+	var u1: float = 0.0 if flip else 1.0
+	B.uv.append(Atlas.tile_uv(31, u0, 0.0))
+	B.uv.append(Atlas.tile_uv(31, u1, 0.0))
+	B.uv.append(Atlas.tile_uv(31, u1, 1.0))
+	B.uv.append(Atlas.tile_uv(31, u0, 1.0))
+	for k in range(4):
+		B.n.append(Vector3.UP)
+		B.c.append(col)
+	B.idx.append_array([b, b + 1, b + 2, b, b + 2, b + 3])
+
+
+# faixa centrada em (cx, cz), com angulo a e meia largura h
+static func _vquad_c(B: Buf, cx: float, cz: float, a: float, h: float, y0: float, y1: float, col: Color, flip: bool) -> void:
+	var dx: float = cos(a) * h
+	var dz: float = sin(a) * h
+	_vquad(B, cx - dx, cz - dz, cx + dx, cz + dz, y0, y1, col, flip)
