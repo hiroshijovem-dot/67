@@ -6,17 +6,21 @@ extends Node3D
 ## Um pixel da pele = 1/32 da altura do personagem. Ele tem 1.8 bloco de altura, como o jogador.
 const ESC := 1.8 / 32.0
 const COR_PELE := Color8(190, 124, 92)
+## Rosto (frente da cabeca): 64 cores (8x8), amostradas da foto de referencia, linha a linha.
+const ROSTO := [
+	"25190b", "9a7a68", "a27b6f", "aa8276", "a37b70", "a27b6d", "8c6352", "2c1e10",
+	"634b3e", "9c7668", "9b7466", "9d756a", "926e5f", "a2786b", "8a5d4c", "5c412e",
+	"926d60", "9b756b", "936d64", "946c62", "8a6456", "9f776b", "865d4c", "865d4d",
+	"9a7165", "dae0ef", "46327b", "9c6c63", "a07968", "47337f", "dae1f0", "936e64",
+	"825844", "956e60", "9f746c", "5b3a2f", "5c3a2c", "a1786b", "845b4a", "6d4937",
+	"7e523f", "885c4c", "7d5048", "613a31", "623a31", "7d5244", "7e5341", "6f4936",
+	"7b4f3c", "7e5240", "663e30", "653d31", "663c31", "643e30", "765039", "704b38",
+	"593c2b", "613c2a", "6a4834", "6d4935", "6c4934", "6e4935", "6f4938", "6b4a34"
+]
 const COR_CABELO := Color8(58, 36, 22)
-const COR_BARBA := Color8(120, 74, 50)
-const COR_CILIO := Color8(70, 40, 30)
-const COR_OLHO := Color8(250, 250, 250)
-const COR_IRIS := Color8(118, 72, 200)
 const COR_CAMISA := Color8(44, 170, 176)
 const COR_CALCA := Color8(64, 54, 160)
 const COR_BOTA := Color8(92, 96, 104)
-const COR_BOCA := Color8(96, 52, 38)
-const COR_SOMBRA := Color8(160, 100, 72)
-const COR_PUPILA := Color8(62, 30, 112)
 
 var cabeca: Node3D
 var braco_d: Node3D
@@ -138,29 +142,14 @@ func _pele() -> ImageTexture:
 	img.fill_rect(Rect2i(8, 0, 8, 8), COR_CABELO)
 	img.fill_rect(Rect2i(24, 8, 8, 8), COR_CABELO)
 	img.fill_rect(Rect2i(0, 8, 24, 2), COR_CABELO)
-	# rosto (frente): barba por fazer nas duas ultimas linhas, olhos com cilios e iris roxa
-	# barba escura cobrindo a parte de baixo do rosto, subindo um pouco nas bordas, como na foto
-	img.fill_rect(Rect2i(8, 14, 8, 2), COR_BARBA)
-	img.fill_rect(Rect2i(8, 13, 1, 1), COR_BARBA)
-	img.fill_rect(Rect2i(15, 13, 1, 1), COR_BARBA)
-	# costeletas: o cabelo desce um pouco nas laterais, perto das orelhas
-	img.fill_rect(Rect2i(8, 10, 1, 2), COR_CABELO)
-	img.fill_rect(Rect2i(15, 10, 1, 2), COR_CABELO)
-	# olhos simetricos, cada um 2x2 (colunas 9-10 e 13-14): cilios em cima; branco no canto de
-	# fora em cima, iris roxa, e pupila escura no canto de dentro de baixo, como no Minecraft
-	img.fill_rect(Rect2i(9, 10, 2, 1), COR_CILIO)
-	img.fill_rect(Rect2i(13, 10, 2, 1), COR_CILIO)
-	img.fill_rect(Rect2i(9, 11, 1, 1), COR_OLHO)
-	img.fill_rect(Rect2i(10, 11, 1, 1), COR_IRIS)
-	img.fill_rect(Rect2i(9, 12, 1, 1), COR_IRIS)
-	img.fill_rect(Rect2i(10, 12, 1, 1), COR_PUPILA)
-	img.fill_rect(Rect2i(13, 11, 1, 1), COR_IRIS)
-	img.fill_rect(Rect2i(14, 11, 1, 1), COR_OLHO)
-	img.fill_rect(Rect2i(13, 12, 1, 1), COR_PUPILA)
-	img.fill_rect(Rect2i(14, 12, 1, 1), COR_IRIS)
-	# nariz com sombra leve, e boca escura por baixo dela
-	img.fill_rect(Rect2i(11, 13, 2, 1), COR_SOMBRA)
-	img.fill_rect(Rect2i(10, 14, 4, 1), COR_BOCA)
+	# rosto (frente): cada pixel recebe a cor da grade amostrada da foto, um pouco mais clara
+	# (a foto tem sombra e a nossa luz deixa a cena ~20% mais escura)
+	for r in range(8):
+		for c in range(8):
+			var k: Color = Color.html("#" + ROSTO[r * 8 + c])
+			img.set_pixel(8 + c, 8 + r, Color(minf(k.r * 1.2, 1.0), minf(k.g * 1.2, 1.0), minf(k.b * 1.2, 1.0)))
+	# a primeira linha da frente e cabelo (a franja), senao o Steve parece careca
+	img.fill_rect(Rect2i(8, 8, 8, 1), COR_CABELO)
 	# corpo: camisa
 	img.fill_rect(Rect2i(16, 16, 24, 16), COR_CAMISA)
 	# bracos: manga curta de camisa (as 8 linhas do topo); o resto do braco e pele
