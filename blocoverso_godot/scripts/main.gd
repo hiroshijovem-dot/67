@@ -29,6 +29,8 @@ var selected: int = 0
 var target: Dictionary = {}
 var seed_val: int = 0
 var water_time: float = 0.0
+var dia_t: float = 0.05        # hora do dia: 0 = nascer do sol, 0.5 = por do sol; anda sozinha (Dia.DIA_SEG)
+var sun_ref: DirectionalLight3D = null
 var msg_t: float = 0.0
 ## tempo minimo entre uma quebra/colocacao e a proxima (segurando o botao, repete nesse ritmo)
 const ACAO_ATRASO := 0.3
@@ -112,7 +114,7 @@ func _start_panorama() -> void:
 	pano_c = Vector3(float(s[0]) + 0.5, float(s[1]) + 2.0, float(s[2]) + 0.5)
 	pano = World.new()
 	add_child(pano)
-	pano.mat_water.set_shader_parameter("sky_color", Color(0.53, 0.77, 1.0))
+	pano.mat_water.set_shader_parameter("sky_color", Dia.ceu(dia_t))
 	pano_t = 0.0
 	_aplicar_agua()
 
@@ -162,6 +164,7 @@ func _start_world(entry: Dictionary) -> void:
 	_stop_panorama()
 	cur = entry
 	var sd: Dictionary = Saves.data(entry)
+	dia_t = fposmod(float(sd.get("tempo", 0.05)), 1.0)
 	# edicoes de outro layout de mundo cairiam no lugar errado: guarda backup e zera
 	if sd.get("world", "") != WORLD_TAG and sd.get("edits") is Dictionary and not sd["edits"].is_empty():
 		_backup_save(sd, str(entry["id"]))
@@ -176,7 +179,7 @@ func _start_world(entry: Dictionary) -> void:
 	world.edits = _load_edits(sd)
 	clouds = _make_clouds()
 	add_child(clouds)
-	world.mat_water.set_shader_parameter("sky_color", Color(0.53, 0.77, 1.0))
+	_aplica_dia()
 	_aplicar_agua()
 	player = Player.new(world)
 	_spawn_player(3.0)
@@ -228,9 +231,9 @@ func _leave_world() -> void:
 	under_rect.visible = false
 	was_in_water = false
 	sea_sound.set_under(false)
-	env_ref.fog_light_color = Color(0.53, 0.77, 1.0)
 	env_ref.fog_depth_begin = 40.0
 	env_ref.fog_depth_end = 90.0
+	_aplica_dia()
 	_set_hud(false)
 	menu.show_main()
 	_start_panorama()
@@ -299,12 +302,35 @@ func _setup_environment() -> void:
 	sun.light_energy = 0.95
 	sun.shadow_enabled = false
 	add_child(sun)
+	sun_ref = sun
 	camera = Camera3D.new()
 	camera.fov = 72.0
 	camera.near = 0.05
 	camera.far = 400.0
 	add_child(camera)
 	camera.current = true
+
+
+## Aplica a hora do dia ao sol, a luz do ambiente, ao ceu (ou a cor da agua, se o olho esta nela), a agua da superficie e as nuvens.
+func _aplica_dia() -> void:
+	if sun_ref != null:
+		sun_ref.rotation_degrees = Dia.rot_sol(dia_t)
+		sun_ref.light_energy = Dia.energia_sol(dia_t)
+	var ceu: Color = Dia.ceu(dia_t)
+	if env_ref != null:
+		env_ref.ambient_light_color = Dia.cor_ambiente(dia_t)
+		env_ref.ambient_light_energy = Dia.energia_ambiente(dia_t)
+		var fundo: Color = Dia.cor_agua(dia_t) if under else ceu
+		env_ref.background_color = fundo
+		env_ref.fog_light_color = fundo
+	if world != null:
+		world.mat_water.set_shader_parameter("sky_color", ceu)
+	if pano != null:
+		pano.mat_water.set_shader_parameter("sky_color", ceu)
+	if clouds != null:
+		var nuv := clouds.material_override as ShaderMaterial
+		nuv.set_shader_parameter("cloud_color", Dia.nuvem(dia_t))
+		nuv.set_shader_parameter("shade_color", Dia.nuvem_sombra(dia_t))
 
 
 func _make_highlight() -> MeshInstance3D:
@@ -574,6 +600,7 @@ func _update_hud(dt: float) -> void:
 		elif player.in_water:
 			mode = " · Nadando"
 		var local: String = bio_name + ((" · " + sea_name) if sea_name != "" else "")
+		local += " · %s %s" % [Dia.hora(dia_t), Dia.periodo(dia_t)]
 		info_label.text = "X %d  Y %d  Z %d\n%s\n%d FPS%s" % [floori(player.x), floori(player.y), floori(player.z), local, Engine.get_frames_per_second(), mode]
 		_refresh_hotbar()
 	if msg_t > 0.0:
@@ -666,7 +693,6 @@ func _water_fx(prev_vy: float) -> void:
 		under = under_now
 		under_rect.visible = under
 		sea_sound.set_under(under)
-		env_ref.fog_light_color = Color(0.08, 0.34, 0.5) if under else Color(0.53, 0.77, 1.0)
 		env_ref.fog_depth_begin = 4.0 if under else 40.0
 		env_ref.fog_depth_end = 22.0 if under else 90.0
 
@@ -752,6 +778,8 @@ func _process(delta: float) -> void:
 	if captured:
 		_acoes_mouse(dt)
 	water_time += dt
+	dia_t = fposmod(dia_t + dt / Dia.DIA_SEG, 1.0)
+	_aplica_dia()
 	world.mat_water.set_shader_parameter("time", water_time)
 	world.mat_leaves.set_shader_parameter("time", water_time)
 	if clouds != null:
@@ -960,5 +988,5 @@ func _save() -> void:
 	var iv: Dictionary = {}
 	for k in inv:
 		iv[str(k)] = inv[k]
-	var data: Dictionary = {"world": WORLD_TAG, "seed": seed_val, "edits": ed, "inv": iv, "hot": hot}
+	var data: Dictionary = {"world": WORLD_TAG, "seed": seed_val, "edits": ed, "inv": iv, "hot": hot, "tempo": snappedf(dia_t, 0.0001)}
 	Saves.write(cur, data)
