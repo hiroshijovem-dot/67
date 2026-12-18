@@ -25,6 +25,8 @@ var fly: bool = false
 var in_water: bool = false
 var clock: float = 0.0     # tempo das ondas: o mesmo water_time do quadro principal
 var roll: float = 0.0      # inclinacao da camera na agua, acompanhando a onda
+var wall_hit: bool = false  # o ultimo passo bateu numa parede (usado para pular para fora da agua)
+var leap: float = 0.0       # tempo restante do impulso para fora da agua
 
 
 func _init(w) -> void:
@@ -124,10 +126,8 @@ func _slope(px: float, pz: float, amp: float) -> Vector2:
 	return Vector2((swell(px + e, pz, clock, amp) - h0) / e, (swell(px, pz + e, clock, amp) - h0) / e)
 
 
-## Um passo de fisica. Devolve um evento (EV_*) para o jogo reagir.
+## Um passo de fisica, lendo o teclado. Devolve um evento (EV_*) para o jogo reagir.
 func physics(dt: float) -> int:
-	var wb: int = world.get_block(floori(x), floori(y + 0.5), floori(z))
-	in_water = wb == Blk.WATER or wb == Blk.ALGA
 	var fxi: float = 0.0
 	var fzi: float = 0.0
 	if Input.is_physical_key_pressed(KEY_W):
@@ -147,8 +147,14 @@ func physics(dt: float) -> int:
 	var cy: float = cos(yaw)
 	var wx: float = fxi * cy + fzi * sy
 	var wz: float = -fxi * sy + fzi * cy
-	var sprint: bool = Input.is_physical_key_pressed(KEY_SHIFT)
-	var space: bool = Input.is_physical_key_pressed(KEY_SPACE)
+	return _move(dt, wx, wz, Input.is_physical_key_pressed(KEY_SPACE), Input.is_physical_key_pressed(KEY_SHIFT))
+
+
+## Passo de fisica com a entrada ja lida: (wx, wz) = direcao andada no mundo, space e sprint = teclas.
+## Separado do teclado para poder testar sem o Input.
+func _move(dt: float, wx: float, wz: float, space: bool, sprint: bool) -> int:
+	var wb: int = world.get_block(floori(x), floori(y + 0.5), floori(z))
+	in_water = wb == Blk.WATER or wb == Blk.ALGA
 	var speed: float
 	if fly:
 		speed = 20.0 if sprint else 11.0
@@ -176,14 +182,23 @@ func physics(dt: float) -> int:
 		var ty: float = (1.0 if space else 0.0) - (1.0 if sprint else 0.0)
 		vy += (ty * 9.0 - vy) * minf(1.0, dt * 10.0)
 	elif swim:
-		# flutua: os olhos ficam logo acima da superficie; espaco sobe, shift mergulha
-		var aim: float = surface_y(x, z, amp) - 1.52
-		if space:
-			aim += 1.2
-		if sprint:
-			aim -= 1.8
-		vy += ((aim - y) * 7.0 - vy * 2.5) * dt
-		vy = clampf(vy, -4.0, 4.0)
+		# borda de terreno na frente e espaco apertado: pula para fora da agua, como no chao
+		# so perto da superficie (pes a ate 0.4 bloco abaixo): dali o impulso passa de 1 bloco
+		if space and wall_hit and leap <= 0.0 and y >= surface_y(x, z, amp) - 0.4:
+			leap = 0.5
+			vy = 10.5
+		if leap > 0.0:
+			leap -= dt
+			vy -= 28.0 * dt
+		else:
+			# flutua: os olhos ficam logo acima da superficie; espaco sobe, shift mergulha
+			var aim: float = surface_y(x, z, amp) - 1.52
+			if space:
+				aim += 1.2
+			if sprint:
+				aim -= 1.8
+			vy += ((aim - y) * 7.0 - vy * 2.5) * dt
+			vy = clampf(vy, -4.0, 4.0)
 	else:
 		vy -= 28.0 * dt
 		if vy < -40.0:
@@ -191,6 +206,7 @@ func physics(dt: float) -> int:
 		if space and on_ground:
 			vy = 8.6
 			on_ground = false
+	var bateu: bool = false
 	var nx: float = x + vx * dt
 	if collides(nx, y, z):
 		if can_step(nx, z):
@@ -198,6 +214,7 @@ func physics(dt: float) -> int:
 			x = nx
 		else:
 			vx = 0.0
+			bateu = true
 	else:
 		x = nx
 	var nz2: float = z + vz * dt
@@ -207,6 +224,7 @@ func physics(dt: float) -> int:
 			z = nz2
 		else:
 			vz = 0.0
+			bateu = true
 	else:
 		z = nz2
 	var ny: float = y + vy * dt
@@ -217,6 +235,7 @@ func physics(dt: float) -> int:
 	else:
 		y = ny
 		on_ground = false
+	wall_hit = bateu
 	if fly and on_ground:
 		fly = false
 	var bx: int = floori(x)

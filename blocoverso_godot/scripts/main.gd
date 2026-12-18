@@ -24,8 +24,9 @@ var target: Dictionary = {}
 var seed_val: int = 0
 var water_time: float = 0.0
 var msg_t: float = 0.0
-var hold_l: float = 0.0
-var hold_r: float = 0.0
+## tempo minimo entre uma quebra/colocacao e a proxima (segurando o botao, repete nesse ritmo)
+const ACAO_ATRASO := 0.3
+var cool: float = 0.0
 var mouse_l: bool = false
 var mouse_r: bool = false
 var last_space_ms: int = -1000
@@ -685,16 +686,7 @@ func _process(delta: float) -> void:
 	if hl.visible:
 		hl.position = Vector3(target["x"] + 0.5, target["y"] + 0.5, target["z"] + 0.5)
 	if captured:
-		if mouse_l:
-			hold_l -= dt
-			if hold_l <= 0.0:
-				_break()
-				hold_l = 0.22
-		if mouse_r:
-			hold_r -= dt
-			if hold_r <= 0.0:
-				_place()
-				hold_r = 0.25
+		_acoes_mouse(dt)
 	water_time += dt
 	world.mat_water.set_shader_parameter("time", water_time)
 	world.mat_leaves.set_shader_parameter("time", water_time)
@@ -724,14 +716,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			mouse_l = mb.pressed
-			if mb.pressed:
+			if mb.pressed and cool <= 0.0:
 				_break()
-				hold_l = 0.22
+				cool = ACAO_ATRASO
 		elif mb.button_index == MOUSE_BUTTON_RIGHT:
 			mouse_r = mb.pressed
-			if mb.pressed:
+			if mb.pressed and cool <= 0.0:
 				_place()
-				hold_r = 0.25
+				cool = ACAO_ATRASO
 		elif mb.button_index == MOUSE_BUTTON_MIDDLE and mb.pressed:
 			_pick()
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
@@ -780,6 +772,19 @@ func _select(i: int) -> void:
 
 func _add_item(id: int, n: int) -> void:
 	inv[id] = mini(999, int(inv.get(id, 0)) + n)
+
+
+## Quebrar e colocar com intervalo: uma acao, depois espera ACAO_ATRASO antes da proxima.
+func _acoes_mouse(dt: float) -> void:
+	cool = maxf(0.0, cool - dt)
+	if cool > 0.0:
+		return
+	if mouse_l:
+		_break()
+		cool = ACAO_ATRASO
+	elif mouse_r:
+		_place()
+		cool = ACAO_ATRASO
 
 
 func _break() -> void:
