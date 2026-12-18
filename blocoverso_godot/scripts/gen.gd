@@ -445,6 +445,11 @@ static func _gen_island(cx: int, cz: int, edits: Dictionary) -> ChunkData:
 				data[cidx(x, y, z)] = id
 			for y in range(h + 1, SEA + 1):
 				data[cidx(x, y, z)] = Blk.WATER
+			# algas no fundo: mesma regra do mundo normal (manchas de plantas presas na areia)
+			if h < SEA - 1 and JsNoise.vnoise((bx + x) * 0.09 + 300.0, (bz + z) * 0.09 + 300.0) > 0.52 and JsNoise.hash2(bx + x + 911, bz + z + 37) < 0.45:
+				var hg: int = 1 + floori(JsNoise.hash2(bx + x * 3, bz + z * 5) * 3.0)
+				for y in range(h + 1, mini(SEA - 1, h + hg) + 1):
+					data[cidx(x, y, z)] = Blk.ALGA
 	var e = edits.get(str(cx) + "," + str(cz))
 	if e != null:
 		for k in e:

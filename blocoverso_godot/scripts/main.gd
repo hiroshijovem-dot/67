@@ -45,6 +45,7 @@ var under_rect: ColorRect
 var under: bool = false
 var was_in_water: bool = false
 var sea_sound: SeaSound
+var last_splash_ms: int = -10000
 
 
 func _ready() -> void:
@@ -455,8 +456,10 @@ func _setup_fx() -> void:
 func _water_fx(prev_vy: float) -> void:
 	# entrou na agua caindo: respingo na superficie, com forca pela velocidade da queda
 	var wet: bool = player.in_water
-	if wet and not was_in_water and prev_vy < -3.0:
-		var forca: float = clampf(-prev_vy / 10.0, 0.2, 1.0)
+	var now_ms: int = Time.get_ticks_msec()
+	if wet and not was_in_water and now_ms - last_splash_ms > 700:
+		last_splash_ms = now_ms
+		var forca: float = clampf(maxf(-prev_vy / 10.0, 0.3), 0.3, 1.0)
 		_splash(player.x, float(Gen.SEA) + 1.0, player.z, forca)
 		sea_sound.play_splash(forca)
 	was_in_water = wet
@@ -475,17 +478,17 @@ func _water_fx(prev_vy: float) -> void:
 func _splash(x: float, y: float, z: float, s: float) -> void:
 	# gotas brancas que sobem e caem, uma rajada so
 	var bm := BoxMesh.new()
-	bm.size = Vector3(0.1, 0.1, 0.1)
+	bm.size = Vector3(0.16, 0.16, 0.16)
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.albedo_color = Color(0.92, 0.97, 1.0)
 	bm.material = mat
 	var p := CPUParticles3D.new()
 	p.mesh = bm
-	p.amount = 30
+	p.amount = 40
 	p.one_shot = true
 	p.explosiveness = 1.0
-	p.lifetime = 0.9
+	p.lifetime = 1.0
 	p.direction = Vector3.UP
 	p.spread = 65.0
 	p.initial_velocity_min = 1.5 + 2.5 * s
@@ -618,7 +621,9 @@ func _break() -> void:
 	if y <= 0:
 		return
 	var id: int = target["id"]
-	world.set_block(target["x"], y, target["z"], Blk.AIR)
+	# bloco do fundo do mar vira agua, nao um buraco de ar debaixo d'agua
+	var fill: int = Blk.WATER if y <= Gen.SEA else Blk.AIR
+	world.set_block(target["x"], y, target["z"], fill)
 	_add_item(id, 1)
 	_refresh_hotbar()
 
