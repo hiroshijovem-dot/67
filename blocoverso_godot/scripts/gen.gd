@@ -467,6 +467,9 @@ static func _gen_island(cx: int, cz: int, edits: Dictionary) -> ChunkData:
 static func algae_height(wx: int, wz: int, h: int) -> int:
 	if h >= SEA - 1:
 		return 0
+	# clareiras de areia: zonas grandes do fundo sem alga
+	if JsNoise.vnoise(float(wx) * 0.03 + 50.0, float(wz) * 0.03 + 50.0) < 0.45:
+		return 0
 	if JsNoise.vnoise(float(wx) * 0.09 + 300.0, float(wz) * 0.09 + 300.0) <= 0.42:
 		return 0
 	if JsNoise.hash2(wx + 911, wz + 37) >= 0.75:
