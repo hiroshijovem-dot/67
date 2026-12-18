@@ -18,6 +18,11 @@ var camera: Camera3D
 var hl: MeshInstance3D
 ## nuvens em blocos, acima do mundo (criadas em _start_world, liberadas em _leave_world)
 var clouds: MeshInstance3D = null
+## Steve (terceira pessoa): criado em _start_world e liberado em _leave_world. F5 alterna a visao.
+const SteveScript = preload("res://scripts/steve.gd")
+const DIST_3P := 4.0            # distancia da camera atras do olho, na terceira pessoa
+var steve = null
+var terceira: bool = false
 var inv: Dictionary = {}
 var hot: Array = []
 var selected: int = 0
@@ -179,6 +184,9 @@ func _start_world(entry: Dictionary) -> void:
 	world.build_now(player.x, player.z, 2)
 	fish = Fishes.new(world)
 	add_child(fish)
+	steve = SteveScript.new()
+	add_child(steve)
+	steve.visible = terceira
 	_refresh_hotbar()
 	in_world = true
 	paused = false
@@ -201,6 +209,9 @@ func _leave_world() -> void:
 	if fish != null:
 		fish.queue_free()
 		fish = null
+	if steve != null:
+		steve.queue_free()
+		steve = null
 	player = null
 	if inv_open:
 		_close_inv(false)
@@ -680,6 +691,19 @@ func _splash(x: float, y: float, z: float, s: float) -> void:
 
 
 # ---------------------------------------------------------------- quadro
+## Posicao da camera na terceira pessoa: atras do olho, sem atravessar bloco solido.
+func _camera_terceira(olho: Vector3, dir: Vector3) -> Vector3:
+	var ideal: Vector3 = olho - dir * DIST_3P
+	var passos: int = 24
+	var ultimo: Vector3 = olho
+	for i in range(1, passos + 1):
+		var p: Vector3 = olho.lerp(ideal, float(i) / passos)
+		if world.solid_at(floori(p.x), floori(p.y), floori(p.z)):
+			return ultimo
+		ultimo = p
+	return ideal
+
+
 func _process(delta: float) -> void:
 	if not in_world:
 		_panorama_frame(minf(0.1, delta))
@@ -702,10 +726,14 @@ func _process(delta: float) -> void:
 	_water_fx(prev_vy)
 	fish.update(dt, player.x, player.y, player.z)
 	world.update(player.x, player.z, RD, 2, 2)
-	camera.position = Vector3(player.x, player.y + Player.EYE, player.z)
+	var olho := Vector3(player.x, player.y + Player.EYE, player.z)
 	camera.rotation = Vector3(player.pitch, player.yaw, player.roll)
 	var dir: Vector3 = -camera.global_transform.basis.z
-	target = world.raycast(camera.global_position, dir, 6.0)
+	# na terceira pessoa a camera fica atras do olho; a mira continua saindo do olho
+	camera.position = _camera_terceira(olho, dir) if terceira else olho
+	target = world.raycast(olho, dir, 6.0)
+	if steve != null:
+		steve.atualizar(dt, player.x, player.y, player.z, player.yaw, player.pitch, Vector2(player.vx, player.vz).length(), player.on_ground)
 	hl.visible = captured and not target.is_empty()
 	if hl.visible:
 		hl.position = Vector3(target["x"] + 0.5, target["y"] + 0.5, target["z"] + 0.5)
@@ -780,6 +808,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif k == KEY_F:
 			player.fly = not player.fly
 			player.vy = 0.0
+		elif k == KEY_F5:
+			terceira = not terceira
+			if steve != null:
+				steve.visible = terceira
+			_say("Visão de terceira pessoa (F5 volta)" if terceira else "Visão de primeira pessoa", 1.8)
 		elif k == KEY_SPACE:
 			var now: int = Time.get_ticks_msec()
 			if now - last_space_ms < 280:
