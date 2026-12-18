@@ -45,6 +45,7 @@ var under_rect: ColorRect
 var under: bool = false
 var was_in_water: bool = false
 var sea_sound: SeaSound
+var fish: Fishes
 var last_splash_ms: int = -10000
 
 
@@ -71,6 +72,8 @@ func _ready() -> void:
 		world.update(player.x, player.z, 2, 999, 999)
 	hl = _make_highlight()
 	add_child(hl)
+	fish = Fishes.new(world)
+	add_child(fish)
 	_setup_hud()
 	_setup_fx()
 	sea_sound = SeaSound.new()
@@ -515,6 +518,7 @@ func _process(delta: float) -> void:
 			elif ev == Player.EV_FALL:
 				_respawn()
 	_water_fx(prev_vy)
+	fish.update(dt, player.x, player.y, player.z)
 	world.update(player.x, player.z, RD, 2, 2)
 	camera.position = Vector3(player.x, player.y + Player.EYE, player.z)
 	camera.rotation = Vector3(player.pitch, player.yaw, 0.0)

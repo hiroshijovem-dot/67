@@ -288,6 +288,9 @@ static func _tri(B: Buf, a: int, b: int, c: int, n: Vector3) -> void:
 
 
 ## Alga: dois planos cruzados por bloco, com a textura do tile 24 e cor por coluna (como no site).
+# cores das algas: verde, verde-azulada, vermelha, roxa, amarelada
+const ALGA_TINT := [Color(1.0, 1.05, 0.95), Color(0.45, 1.25, 1.15), Color(2.4, 0.7, 0.5), Color(1.5, 0.6, 2.2), Color(2.0, 1.9, 0.35)]
+
 static func _algae(B: Buf, bx: int, bz: int, x: int, y: int, z: int) -> void:
 	var x0: float = float(bx + x)
 	var z0: float = float(bz + z)
@@ -296,7 +299,10 @@ static func _algae(B: Buf, bx: int, bz: int, x: int, y: int, z: int) -> void:
 	var wx: int = bx + x
 	var wz: int = bz + z
 	var shade: float = 0.8 + JsNoise.hash2(wx * 3 + 1, wz * 5 + 7) * 0.3
-	var col := Color(shade, shade * 1.05, shade * 0.95, 1.0)
+	# cor por mancha (4x4 blocos): cada trecho de alga tem a sua cor
+	var pk: int = mini(4, floori(JsNoise.hash2(floori(float(wx) / 4.0) * 5 + 3, floori(float(wz) / 4.0) * 7 + 1) * 5.0))
+	var tint: Color = ALGA_TINT[pk]
+	var col := Color(shade * tint.r, shade * tint.g, shade * tint.b, 1.0)
 	var quads := [[x0, z0, x0 + 1.0, z0 + 1.0], [x0 + 1.0, z0, x0, z0 + 1.0]]
 	for q in quads:
 		var b: int = B.p.size()
