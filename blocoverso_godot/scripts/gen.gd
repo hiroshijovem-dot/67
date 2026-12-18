@@ -147,7 +147,8 @@ static func height_at(x: float, z: float) -> int:
 	if s < 0.0:
 		h = SEA + 0.5 + maxf(-12.0, s * 0.3) + JsNoise.fbm(x / 60.0 + 300.0, z / 60.0 + 300.0, 2) * 1.2
 	elif s < 10.0:
-		h = SEA + 0.5 + s * 0.27 + JsNoise.fbm(x / 20.0 + 7.0, z / 20.0 + 7.0, 2) * 0.5
+		# praia: rampa suave; ruido de comprimento maior e amplitude menor, para nao criar degraus soltos
+		h = SEA + 0.5 + s * 0.27 + JsNoise.fbm(x / 40.0 + 7.0, z / 40.0 + 7.0, 2) * 0.3
 	else:
 		var inl: float = minf(1.0, (s - 10.0) / 50.0)
 		h = SEA + 4.5 + inl * 12.0 + JsNoise.fbm(x / 150.0, z / 150.0, 3) * 14.0 * inl + JsNoise.fbm(x / 45.0 + 100.0, z / 45.0 + 100.0, 4) * 6.0 * inl
