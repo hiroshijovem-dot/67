@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Blocoverso</title>
+<meta name="claude:search" content="Blocoverso é um jogo 3D de blocos em primeira pessoa no navegador. Você explora um mundo infinito gerado proceduralmente, quebra e coloca blocos, nada nos lagos e vê o dia virar noite. Visual de pixel art com texturas próprias, parecido com os jogos de construção de voxels (estilo sandbox).">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="water"></div>
+<div id="cross"></div>
+<div id="hud"><span id="coords"></span><br><span id="fps"></span><br><span id="mode"></span></div>
+<div id="blockname"></div>
+<div id="hotbar"></div>
+<div id="overlay">
+  <div class="panel">
+    <h1>BLOCOVERSO</h1>
+    <p class="sub">Um mundo de blocos infinito. Quebre, construa, explore.</p>
+    <button id="play">Jogar</button>
+    <div class="row">
+      <button id="newworld" class="small">Novo mundo</button>
+      <label>Distância
+        <select id="dist"><option value="4">Perto</option><option value="6" selected>Média</option><option value="9">Longe</option></select>
+      </label>
+    </div>
+    <ul class="keys">
+      <li><b>W A S D</b> andar &nbsp; <b>Espaço</b> pular &nbsp; <b>Shift</b> correr</li>
+      <li><b>Clique esquerdo</b> quebrar &nbsp; <b>Direito</b> colocar &nbsp; <b>Meio</b> copiar bloco</li>
+      <li><b>1–9</b> ou <b>roda do mouse</b> escolhe o bloco</li>
+      <li><b>Espaço 2x</b> ou <b>F</b> voar (Shift desce) &nbsp; <b>M</b> som</li>
+      <li class="dim">Se o mouse não travar: arraste para olhar, clique para quebrar.</li>
+    </ul>
+  </div>
+</div>
+<div id="loading">Gerando mundo…</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
