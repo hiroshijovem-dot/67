@@ -1,0 +1,583 @@
+class_name Gen
+extends RefCounted
+## Gerador de terreno: porta do game.js. Mesma semente, mesma ordem de contas,
+## mesmos blocos. Qualquer mudanca aqui muda o mapa inteiro.
+
+const CS := 16
+const CH := 64
+const SEA := 22
+const DECK := 23
+const CONT_R := 430.0
+const LAVA_Y := 7
+const BR_STEP := 120
+const BR_OFF := 60
+const FAV_Z := 64
+const FAV_P := 8
+const FAV_N := 7
+const FAV_BAND_LO := 52
+const FAV_BAND_HI := 80
+const BIO_PLAINS := 0
+const BIO_FOREST := 1
+const BIO_DESERT := 2
+const BIO_SNOW := 3
+const BIO_NAME := ["Planície", "Floresta", "Deserto", "Neve"]
+const TREE_CHANCE := [0.0085, 0.05, 0.0, 0.012]
+const ORE_CELL := 8
+## [id do minerio, chance por celula, y minimo, y maximo, raio]
+const ORES := [[23, 0.5, 2, 58, 2.1], [25, 0.38, 2, 40, 1.9], [26, 0.16, 2, 22, 1.6], [27, 0.07, 2, 12, 1.3]]
+
+static var fav_cache: Dictionary = {}
+static var bridge_cache: Dictionary = {}
+static var spawn_cache: Array = []
+static var spawn_seed: int = -1
+
+
+static func reset_caches() -> void:
+	fav_cache.clear()
+	bridge_cache.clear()
+	spawn_cache = []
+	spawn_seed = -1
+
+
+static func cidx(x: int, y: int, z: int) -> int:
+	return (y * CS + z) * CS + x
+
+
+# ---------------------------------------------------------------- continente e relevo
+static func coast_r(x: float, z: float) -> float:
+	var d: float = sqrt(x * x + z * z)
+	if d == 0.0:
+		d = 1.0
+	var c: float = x / d
+	var s: float = z / d
+	return CONT_R + 95.0 * JsNoise.fbm(c * 1.2 + 31.0, s * 1.2 + 17.0, 4) + 35.0 * JsNoise.fbm(c * 3.4 + 5.0, s * 3.4 + 9.0, 3)
+
+
+## Positivo = terra adentro, negativo = mar.
+static func coast_dist(x: float, z: float) -> float:
+	return coast_r(x, z) - sqrt(x * x + z * z)
+
+
+static func river_x(z: float) -> float:
+	return 110.0 * JsNoise.fbm(z / 150.0 + 400.0, 3.7, 2)
+
+
+static func height_at(x: float, z: float) -> int:
+	var s: float = coast_dist(x, z)
+	var h: float
+	if s < 0.0:
+		h = SEA + 0.5 + maxf(-12.0, s * 0.3) + JsNoise.fbm(x / 60.0 + 300.0, z / 60.0 + 300.0, 2) * 1.2
+	elif s < 10.0:
+		h = SEA + 0.5 + s * 0.27 + JsNoise.fbm(x / 20.0 + 7.0, z / 20.0 + 7.0, 2) * 0.5
+	else:
+		var inl: float = minf(1.0, (s - 10.0) / 50.0)
+		h = SEA + 4.5 + inl * 12.0 + JsNoise.fbm(x / 150.0, z / 150.0, 3) * 14.0 * inl + JsNoise.fbm(x / 45.0 + 100.0, z / 45.0 + 100.0, 4) * 6.0 * inl
+		h += maxf(0.0, JsNoise.fbm(x / 90.0 + 500.0, z / 90.0 + 500.0, 3) - 0.12) * 62.0 * inl
+		h = maxf(SEA + 4.5, h)
+	var rd: float = absf(x - river_x(z))
+	if rd < 22.0 and h > SEA + 4.0:
+		var w: float = clampf((22.0 - rd) / 12.0, 0.0, 1.0)
+		h += (SEA + 4.0 - h) * w
+	if rd < 9.0:
+		var t: float = clampf((rd - 3.5) / 5.0, 0.0, 1.0)
+		h = (SEA - 3.0) + (h - (SEA - 3.0)) * t
+	return clampi(floori(h), 3, CH - 4)
+
+
+static func surface_block(h: int, bio: int) -> int:
+	if h <= SEA + 3:
+		return Blk.SAND
+	if bio == BIO_DESERT:
+		return Blk.SAND
+	if bio == BIO_SNOW or h >= 50:
+		return Blk.SNOW
+	if h >= 40:
+		return Blk.STONE
+	return Blk.GRASS
+
+
+static func biome_at(x: float, z: float) -> int:
+	if coast_dist(x, z) < 10.0:
+		return BIO_PLAINS
+	var t: float = JsNoise.fbm(x / 240.0 + 700.0, z / 240.0 + 700.0, 3)
+	var u: float = JsNoise.fbm(x / 210.0 + 1300.0, z / 210.0 + 1300.0, 3)
+	if t < -0.3:
+		return BIO_SNOW
+	if t > 0.16 and u < 0.0:
+		return BIO_DESERT
+	if u > 0.1:
+		return BIO_FOREST
+	return BIO_PLAINS
+
+
+static func tree_hash(x: int, z: int) -> float:
+	return JsNoise.hash2(x * 7 + 13, z * 7 + 91)
+
+
+static func palm_at(x: int, z: int) -> bool:
+	return JsNoise.hash2(x * 11 + 5, z * 13 + 71) < 0.014
+
+
+static func is_cave(x: float, y: float, z: float) -> bool:
+	var a: float = JsNoise.n3(x * 0.04, y * 0.065, z * 0.04) - 0.5
+	var b: float = JsNoise.n3(x * 0.04 + 57.3, y * 0.065 + 31.7, z * 0.04 + 91.1) - 0.5
+	if a * a + b * b < 0.0045:
+		return true
+	return y < 30.0 and JsNoise.n3(x * 0.028 + 200.0, y * 0.05, z * 0.028 + 200.0) > 0.7
+
+
+static func ore_at(x: int, y: int, z: int) -> int:
+	var cx: int = floori(float(x) / ORE_CELL)
+	var cy: int = floori(float(y) / ORE_CELL)
+	var cz: int = floori(float(z) / ORE_CELL)
+	for k in range(ORES.size()):
+		var o: Array = ORES[k]
+		if y < o[2] or y > o[3]:
+			continue
+		if JsNoise.hash2(cx * 131 + k * 7 + cy * 17, cz * 151 + k * 3 + 9) >= o[1]:
+			continue
+		var ox: float = cx * ORE_CELL + 1 + JsNoise.hash2(cx * 41 + k, cz * 37 + cy) * (ORE_CELL - 2)
+		var oy: float = cy * ORE_CELL + 1 + JsNoise.hash2(cx * 43 + cy + k * 3, cz * 47 + 7) * (ORE_CELL - 2)
+		var oz: float = cz * ORE_CELL + 1 + JsNoise.hash2(cx * 53 + 5, cz * 59 + cy * 2 + k) * (ORE_CELL - 2)
+		var dx: float = x - ox
+		var dy: float = (y - oy) * 1.2
+		var dz: float = z - oz
+		if dx * dx + dy * dy + dz * dz < o[4] * o[4]:
+			return o[0]
+	return 0
+
+
+## Mar: cada regiao da costa tem a sua agua. 0 tropical, 1 temperado, 2 frio.
+static func sea_bio_at(x: float, z: float) -> int:
+	var v: float = JsNoise.fbm(x / 170.0 + 2100.0, z / 170.0 + 2100.0, 2)
+	if v > 0.1:
+		return 0
+	if v < -0.1:
+		return 2
+	return 1
+
+
+# ---------------------------------------------------------------- favelas
+static func favela_zone(zx: int, zz: int):
+	var k := Vector2i(zx, zz)
+	if fav_cache.has(k):
+		return fav_cache[k]
+	var out = null
+	if JsNoise.hash2(zx * 37 + 11, zz * 53 + 7) < 0.8:
+		var sd: float = coast_dist(zx * FAV_Z + FAV_Z / 2, zz * FAV_Z + FAV_Z / 2)
+		if sd > FAV_BAND_LO - 30 and sd < FAV_BAND_HI + 30:
+			out = favela_lots(zx, zz)
+	fav_cache[k] = out
+	return out
+
+
+static func favela_lots(zx: int, zz: int) -> Dictionary:
+	var grid: Array = []
+	var lots: Array = []
+	var links: Array = []
+	var x0: int = zx * FAV_Z + 3
+	var z0: int = zz * FAV_Z + 3
+	for i in range(FAV_N):
+		var col: Array = []
+		grid.append(col)
+		for j in range(FAV_N):
+			col.append(null)
+			if JsNoise.hash2(zx * 131 + i * 17 + 3, zz * 97 + j * 29 + 5) < 0.2:
+				continue
+			var ox: int = x0 + i * FAV_P + floori(JsNoise.hash2(zx * 7 + i * 3, zz * 11 + j) * 2.0)
+			var oz: int = z0 + j * FAV_P + floori(JsNoise.hash2(zx * 5 + j, zz * 13 + i * 7) * 2.0)
+			var w: int = 4 + floori(JsNoise.hash2(ox + 1, oz * 3) * 3.0)
+			var d: int = 4 + floori(JsNoise.hash2(ox * 5, oz + 2) * 3.0)
+			var hmin: int = 999
+			var hmax: int = -999
+			var pts := [[ox, oz], [ox + w - 1, oz], [ox, oz + d - 1], [ox + w - 1, oz + d - 1], [ox + (w >> 1), oz + (d >> 1)]]
+			for pt in pts:
+				var hh: int = height_at(pt[0], pt[1])
+				hmin = mini(hmin, hh)
+				hmax = maxi(hmax, hh)
+			if hmin < SEA + 1 or hmax - hmin > 9:
+				continue
+			var sd: float = coast_dist(ox + (w >> 1), oz + (d >> 1))
+			if sd < FAV_BAND_LO or sd > FAV_BAND_HI:
+				continue
+			var pick: float = JsNoise.hash2(ox * 3 + 1, oz * 5 + 2)
+			var wall: int
+			if pick < 0.18:
+				wall = Blk.PLANKS
+			elif pick < 0.3:
+				wall = Blk.TBLUE
+			elif pick < 0.42:
+				wall = Blk.TPINK
+			elif pick < 0.54:
+				wall = Blk.TYELLOW
+			elif pick < 0.64:
+				wall = Blk.TGREEN
+			elif pick < 0.82:
+				wall = Blk.BRICK
+			else:
+				wall = Blk.STONE
+			var lot: Dictionary = {
+				"i": i, "j": j, "ox": ox, "oz": oz, "w": w, "d": d, "base": hmax,
+				"fl": 1 + floori(JsNoise.hash2(ox + 5, oz + 3) * 3.0),
+				"wall": wall,
+				"roof": Blk.BRICK if JsNoise.hash2(ox + 8, oz + 2) < 0.5 else Blk.PLANKS,
+				"door": floori(JsNoise.hash2(ox + 5, oz + 7) * float(w - 2)),
+				"tank": JsNoise.hash2(ox + 13, oz + 1) < 0.35,
+				"lamp": JsNoise.hash2(ox + 2, oz + 11) < 0.5,
+			}
+			lot["top"] = hmax + int(lot["fl"]) * 3
+			lots.append(lot)
+			col[j] = lot
+	# passarelas: ligam telhados de casas vizinhas com a mesma altura
+	for i in range(FAV_N):
+		for j in range(FAV_N):
+			var a = grid[i][j]
+			if a == null:
+				continue
+			for dd in [[1, 0], [0, 1]]:
+				var di: int = dd[0]
+				var dj: int = dd[1]
+				var b = null
+				if i + di < FAV_N and j + dj < FAV_N:
+					b = grid[i + di][j + dj]
+				if b == null or b["top"] != a["top"] or JsNoise.hash2(a["ox"] * 7 + di * 5, a["oz"] * 3 + dj * 9) < 0.45:
+					continue
+				if di == 1:
+					var g: int = b["ox"] - (a["ox"] + a["w"])
+					var zlo: int = maxi(a["oz"], b["oz"])
+					var zhi: int = mini(a["oz"] + a["d"], b["oz"] + b["d"]) - 1
+					if g >= 1 and g <= 4 and zhi >= zlo:
+						links.append({"alongX": true, "a": a["ox"] + a["w"], "b": b["ox"] - 1, "c": zlo + ((zhi - zlo) >> 1), "y": a["top"] + 1})
+				else:
+					var g2: int = b["oz"] - (a["oz"] + a["d"])
+					var xlo: int = maxi(a["ox"], b["ox"])
+					var xhi: int = mini(a["ox"] + a["w"], b["ox"] + b["w"]) - 1
+					if g2 >= 1 and g2 <= 4 and xhi >= xlo:
+						links.append({"alongX": false, "a": a["oz"] + a["d"], "b": b["oz"] - 1, "c": xlo + ((xhi - xlo) >> 1), "y": a["top"] + 1})
+	return {"lots": lots, "links": links}
+
+
+static func _put(data: PackedByteArray, lx: int, y: int, lz: int, id: int) -> void:
+	if lx < 0 or lx >= CS or lz < 0 or lz >= CS or y < 0 or y >= CH:
+		return
+	data[cidx(lx, y, lz)] = id
+
+
+static func place_favelas(data: PackedByteArray, bx: int, bz: int) -> int:
+	var max_top: int = 0
+	for zz in range(floori(float(bz) / FAV_Z), floori(float(bz + CS - 1) / FAV_Z) + 1):
+		for zx in range(floori(float(bx) / FAV_Z), floori(float(bx + CS - 1) / FAV_Z) + 1):
+			var zone = favela_zone(zx, zz)
+			if zone == null:
+				continue
+			for L in zone["lots"]:
+				var lox: int = L["ox"]
+				var loz: int = L["oz"]
+				var lw: int = L["w"]
+				var ld: int = L["d"]
+				var lbase: int = L["base"]
+				var ltop: int = L["top"]
+				var lfl: int = L["fl"]
+				if lox + lw <= bx or lox >= bx + CS or loz + ld <= bz or loz >= bz + CS:
+					continue
+				for dz in range(ld):
+					for dx in range(lw):
+						var gx: int = lox + dx
+						var gz: int = loz + dz
+						var lx: int = gx - bx
+						var lz: int = gz - bz
+						if lx < 0 or lx >= CS or lz < 0 or lz >= CS:
+							continue
+						var ht: int = height_at(gx, gz)
+						var perim: bool = dx == 0 or dz == 0 or dx == lw - 1 or dz == ld - 1
+						var corner: bool = (dx == 0 or dx == lw - 1) and (dz == 0 or dz == ld - 1)
+						for y in range(lbase + 1, maxi(ht, ltop + 2) + 1):
+							_put(data, lx, y, lz, Blk.AIR)
+						for y in range(ht + 1, lbase + 1):
+							_put(data, lx, y, lz, Blk.STONE)
+						for rel in range(1, lfl * 3 + 1):
+							var f: int = (rel - 1) / 3
+							var r3: int = (rel - 1) % 3
+							var id: int = Blk.AIR
+							if perim:
+								id = int(L["wall"])
+								if r3 == 1 and not corner and (dx + dz) % 2 == 1:
+									id = Blk.GLASS
+								if dz == 0 and dx == int(L["door"]) + 1 and f == 0:
+									id = Blk.LAMP if r3 == 2 else Blk.AIR
+							elif r3 == 2 and f < lfl - 1:
+								id = Blk.PLANKS
+							elif r3 == 1 and dx == 1 and dz == 1:
+								id = Blk.LAMP
+							_put(data, lx, lbase + rel, lz, id)
+						_put(data, lx, ltop + 1, lz, int(L["roof"]))
+						if dx == 1 and dz == 1 and L["tank"]:
+							_put(data, lx, ltop + 2, lz, Blk.STONE)
+						if dx == lw - 2 and dz == ld - 2 and L["lamp"]:
+							_put(data, lx, ltop + 2, lz, Blk.LAMP)
+						max_top = maxi(max_top, ltop + 2)
+			for P in zone["links"]:
+				var pa: int = P["a"]
+				var pb: int = P["b"]
+				var pc: int = P["c"]
+				var py: int = P["y"]
+				var along: bool = P["alongX"]
+				for t in range(pa, pb + 1):
+					var gx2: int = t if along else pc
+					var gz2: int = pc if along else t
+					var lx2: int = gx2 - bx
+					var lz2: int = gz2 - bz
+					if lx2 < 0 or lx2 >= CS or lz2 < 0 or lz2 >= CS:
+						continue
+					var ht2: int = height_at(gx2, gz2)
+					for y in range(py + 1, maxi(ht2, py + 1) + 1):
+						_put(data, lx2, y, lz2, Blk.AIR)
+					for y in range(ht2 + 1, py):
+						_put(data, lx2, y, lz2, Blk.STONE)
+					_put(data, lx2, py, lz2, Blk.PLANKS)
+					if (t - pa) % 3 == 1:
+						_put(data, lx2, py + 1, lz2, Blk.LAMP)
+					elif (t - pa) % 3 == 2:
+						_put(data, lx2, py - 1, lz2, Blk.TPINK if (t + pc) % 2 != 0 else Blk.TBLUE)
+				max_top = maxi(max_top, py + 1)
+	return max_top
+
+
+# ---------------------------------------------------------------- pontes
+static func river_bridge(bzn: int):
+	if bridge_cache.has(bzn):
+		return bridge_cache[bzn]
+	var rx: int = JsNoise.jround(river_x(bzn))
+	var nb: Array = [height_at(rx - 13, bzn), height_at(rx + 13, bzn)]
+	var ok: bool = JsNoise.hash2(bzn * 3 + 1, 9) < 0.8 and height_at(rx, bzn) < SEA and absi(nb[0] - DECK) <= 8 and absi(nb[1] - DECK) <= 8 and coast_dist(rx, bzn) > 14.0
+	var v = {"rx": rx, "nb": nb} if ok else null
+	bridge_cache[bzn] = v
+	return v
+
+
+static func place_bridges(data: PackedByteArray, bx: int, bz: int) -> int:
+	var used: int = 0
+	for lz in range(CS):
+		for lx in range(CS):
+			var gx: int = bx + lx
+			var gz: int = bz + lz
+			var bzn: int = JsNoise.jround(float(gz - BR_OFF) / BR_STEP) * BR_STEP + BR_OFF
+			if absi(gz - bzn) > 1:
+				continue
+			var info = river_bridge(bzn)
+			if info == null:
+				continue
+			var nb: Array = info["nb"]
+			var rxb: int = info["rx"]
+			var rise: int = nb[1 if gx >= rxb else 0] - DECK
+			var dxr: int = absi(gx - rxb)
+			if dxr > 12 + absi(rise):
+				continue
+			var tdeck: int = DECK if dxr < 9 else DECK + signi(rise) * mini(absi(rise), dxr - 8)
+			var ht: int = height_at(gx, gz)
+			for y in range(tdeck + 1, maxi(ht, tdeck + 1) + 1):
+				data[cidx(lx, y, lz)] = Blk.AIR
+			for y in range(ht + 1, tdeck):
+				data[cidx(lx, y, lz)] = Blk.WATER if y <= SEA else Blk.STONE
+			data[cidx(lx, tdeck, lz)] = Blk.PLANKS
+			used = maxi(used, tdeck)
+			if dxr == 6 and gz != bzn:
+				for y in range(SEA - 2, DECK):
+					var i: int = cidx(lx, y, lz)
+					if data[i] == Blk.AIR or data[i] == Blk.WATER:
+						data[i] = Blk.LOG
+	return used
+
+
+# ---------------------------------------------------------------- arvores e plantas
+static func _setv(data: PackedByteArray, bx: int, bz: int, x: int, y: int, z: int, id: int, force: bool) -> void:
+	var lx: int = x - bx
+	var lz: int = z - bz
+	if lx < 0 or lx >= CS or lz < 0 or lz >= CS or y >= CH:
+		return
+	var i: int = cidx(lx, y, lz)
+	if force or data[i] == Blk.AIR:
+		data[i] = id
+
+
+static func top_y(data: PackedByteArray) -> int:
+	for y in range(CH - 1, -1, -1):
+		var base: int = y * CS * CS
+		for i in range(CS * CS):
+			if data[base + i] != 0:
+				return y
+	return 0
+
+
+# ---------------------------------------------------------------- chunk completo
+static func gen_chunk(cx: int, cz: int, edits: Dictionary) -> ChunkData:
+	var data := PackedByteArray()
+	data.resize(CS * CH * CS)
+	var bx: int = cx * CS
+	var bz: int = cz * CS
+	var bio_arr := PackedByteArray()
+	bio_arr.resize(CS * CS)
+	for z in range(CS):
+		for x in range(CS):
+			var h: int = height_at(bx + x, bz + z)
+			var bio: int = biome_at(bx + x, bz + z)
+			bio_arr[z * CS + x] = bio
+			var top: int = surface_block(h, bio)
+			for y in range(h + 1):
+				var id: int = Blk.STONE
+				if y == h:
+					id = Blk.SANDW if (top == Blk.SAND and h <= SEA + 1) else top
+				elif y >= h - 3:
+					id = Blk.SAND if top == Blk.SAND else (Blk.DIRT if top == Blk.GRASS else Blk.STONE)
+				data[cidx(x, y, z)] = id
+			for y in range(3, h - 3 + 1):
+				if is_cave(bx + x, y, bz + z):
+					data[cidx(x, y, z)] = Blk.LAVA if y <= LAVA_Y else Blk.AIR
+			for y in range(3, mini(60, h - 4) + 1):
+				var i: int = cidx(x, y, z)
+				if data[i] == Blk.STONE:
+					var o: int = ore_at(bx + x, y, bz + z)
+					if o != 0:
+						data[i] = o
+			for y in range(h + 1, SEA + 1):
+				data[cidx(x, y, z)] = Blk.WATER
+			# algas no fundo: manchas de plantas presas na areia
+			if h < SEA - 1 and JsNoise.vnoise((bx + x) * 0.09 + 300.0, (bz + z) * 0.09 + 300.0) > 0.52 and JsNoise.hash2(bx + x + 911, bz + z + 37) < 0.45:
+				var hg: int = 1 + floori(JsNoise.hash2(bx + x * 3, bz + z * 5) * 3.0)
+				for y in range(h + 1, mini(SEA - 1, h + hg) + 1):
+					data[cidx(x, y, z)] = Blk.ALGA
+	# arvores (deterministicas, atravessam bordas de chunk)
+	for tz in range(bz - 2, bz + CS + 2):
+		for tx in range(bx - 2, bx + CS + 2):
+			var th0: float = tree_hash(tx, tz)
+			if th0 >= 0.05:
+				continue
+			var tbio: int = biome_at(tx, tz)
+			if not (th0 < TREE_CHANCE[tbio]):
+				continue
+			var gh: int = height_at(tx, tz)
+			var want: int = Blk.SNOW if tbio == BIO_SNOW else Blk.GRASS
+			if surface_block(gh, tbio) != want:
+				continue
+			var pine: bool = tbio == BIO_SNOW
+			var trunk: int = (6 if pine else (5 if tbio == BIO_FOREST else 4)) + floori(JsNoise.hash2(tx, tz + 5) * 2.0)
+			for y in range(gh + 1, gh + trunk + 1):
+				_setv(data, bx, bz, tx, y, tz, Blk.LOG, true)
+			if pine:
+				# pinheiro: copa em camadas que afunilam ate o topo
+				for ly in range(gh + trunk + 1, gh + 1, -1):
+					var k: int = gh + trunk + 1 - ly
+					var r: int = 0 if k == 0 else mini(3, 1 + (k - 1) / 2)
+					for dz in range(-r, r + 1):
+						for dx in range(-r, r + 1):
+							if absi(dx) == r and absi(dz) == r and r > 1 and JsNoise.hash2(tx + dx * 31, tz + dz * 17 + ly) < 0.5:
+								continue
+							_setv(data, bx, bz, tx + dx, ly, tz + dz, Blk.PINE, false)
+				continue
+			for ly in range(gh + trunk - 2, gh + trunk + 2):
+				var r2: int = 1 if ly >= gh + trunk else 2
+				for dz in range(-r2, r2 + 1):
+					for dx in range(-r2, r2 + 1):
+						if absi(dx) == r2 and absi(dz) == r2 and (r2 == 2 or ly == gh + trunk + 1) and JsNoise.hash2(tx + dx * 31, tz + dz * 17 + ly) < 0.6:
+							continue
+						if dx == 0 and dz == 0 and ly <= gh + trunk:
+							continue
+						_setv(data, bx, bz, tx + dx, ly, tz + dz, Blk.LEAVES, false)
+	# cactos no deserto
+	for tz in range(bz, bz + CS):
+		for tx in range(bx, bx + CS):
+			if JsNoise.hash2(tx * 5 + 3, tz * 9 + 1) > 0.012 or bio_arr[(tz - bz) * CS + (tx - bx)] != BIO_DESERT:
+				continue
+			var gh2: int = height_at(tx, tz)
+			if gh2 < SEA + 4:
+				continue
+			var hc: int = 2 + floori(JsNoise.hash2(tx + 7, tz + 2) * 3.0)
+			for y in range(gh2 + 1, gh2 + hc + 1):
+				data[cidx(tx - bx, y, tz - bz)] = Blk.CACTUS
+	# palmeiras nas praias
+	for tz in range(bz - 6, bz + CS + 6):
+		for tx in range(bx - 6, bx + CS + 6):
+			if not palm_at(tx, tz):
+				continue
+			var gh3: int = height_at(tx, tz)
+			if gh3 < SEA + 2 or gh3 > SEA + 3:
+				continue
+			var hh: int = 5 + floori(JsNoise.hash2(tx + 3, tz) * 3.0)
+			var lean: int = floori(JsNoise.hash2(tx, tz + 9) * 4.0)
+			var ldx: int = [1, -1, 0, 0][lean]
+			var ldz: int = [0, 0, 1, -1][lean]
+			var px: int = tx
+			var pz: int = tz
+			var py: int = gh3
+			for i in range(1, hh + 1):
+				py = gh3 + i
+				if i > 2 and i % 2 == 1:
+					px += ldx
+					pz += ldz
+				_setv(data, bx, bz, px, py, pz, Blk.LOG, true)
+			_setv(data, bx, bz, px, py + 1, pz, Blk.LEAVES, false)
+			var yoff := [1, 1, 0, -1]
+			for d in [[1, 0], [-1, 0], [0, 1], [0, -1]]:
+				for k2 in range(1, 5):
+					_setv(data, bx, bz, px + d[0] * k2, py + yoff[k2 - 1], pz + d[1] * k2, Blk.LEAVES, false)
+			for d in [[1, 1], [-1, 1], [1, -1], [-1, -1]]:
+				_setv(data, bx, bz, px + d[0], py, pz + d[1], Blk.LEAVES, false)
+				_setv(data, bx, bz, px + d[0] * 2, py - 1, pz + d[1] * 2, Blk.LEAVES, false)
+	place_favelas(data, bx, bz)
+	place_bridges(data, bx, bz)
+	# edicoes do jogador (salvas por chunk, por indice)
+	var e = edits.get(str(cx) + "," + str(cz))
+	if e != null:
+		for k in e:
+			data[int(k)] = int(e[k])
+	var cd := ChunkData.new()
+	cd.cx = cx
+	cd.cz = cz
+	cd.data = data
+	cd.bio = bio_arr
+	cd.max_y = top_y(data)
+	return cd
+
+
+# ---------------------------------------------------------------- spawn na praia
+static func find_spawn() -> Array:
+	if not spawn_cache.is_empty() and spawn_seed == JsNoise.seed:
+		return spawn_cache
+	var v: Array = []
+	var ang0: float = float(JsNoise.seed % 6283) / 1000.0
+	var dxa: float = cos(ang0)
+	var dza: float = sin(ang0)
+	for band in [6.0, 9.0, 14.0]:
+		for r in range(900):
+			if not v.is_empty():
+				break
+			var x: int = jround_(dxa * r)
+			var z: int = jround_(dza * r)
+			if coast_dist(x, z) > band:
+				continue
+			var h: int = height_at(x, z)
+			if h < SEA + 1:
+				continue
+			var best = null
+			for k in range(16):
+				var aa: float = k * PI / 8.0
+				var cxr: float = cos(aa)
+				var czr: float = sin(aa)
+				for dd in range(1, 15):
+					if height_at(jround_(x + cxr * dd), jround_(z + czr * dd)) < SEA:
+						if best == null or dd < best["d"]:
+							best = {"d": dd, "dx": cxr, "dz": czr}
+						break
+			if best != null:
+				v = [x, h, z, atan2(-best["dx"], -best["dz"])]
+		if not v.is_empty():
+			break
+	if v.is_empty():
+		v = [0, maxi(height_at(0.0, 0.0), SEA), 0, 0.0]
+	spawn_cache = v
+	spawn_seed = JsNoise.seed
+	return v
+
+
+static func jround_(v: float) -> int:
+	return JsNoise.jround(v)
