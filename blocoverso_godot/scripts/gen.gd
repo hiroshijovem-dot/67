@@ -413,6 +413,8 @@ static func favela_lots(zx: int, zz: int) -> Dictionary:
 				"fl": 1 + floori(JsNoise.hash2(ox + 5, oz + 3) * 3.0),
 				"wall": wall,
 				"roof": Blk.BRICK if JsNoise.hash2(ox + 8, oz + 2) < 0.5 else Blk.PLANKS,
+				# tipo do teto: 0 laje (plana), 1 telhado de duas aguas em degraus, 2 piramide em degraus
+				"kind": 0 if JsNoise.hash2(ox + 21, oz + 4) < 0.2 else (2 if JsNoise.hash2(ox + 23, oz + 6) < 0.3 else 1),
 				"door": floori(JsNoise.hash2(ox + 5, oz + 7) * float(w - 2)),
 				"tank": JsNoise.hash2(ox + 13, oz + 1) < 0.35,
 				"lamp": JsNoise.hash2(ox + 2, oz + 11) < 0.5,
@@ -453,6 +455,19 @@ static func _put(data: PackedByteArray, lx: int, y: int, lz: int, id: int) -> vo
 	if lx < 0 or lx >= CS or lz < 0 or lz >= CS or y < 0 or y >= CH:
 		return
 	data[cidx(lx, y, lz)] = id
+
+
+## Altura do teto acima do topo da parede, na coluna (dx, dz) do lote. Laje = 0; as outras sobem em degraus
+## ate a cumeeira (duas aguas, cumeeira no lado mais comprido) ou ate o topo (piramide).
+static func _altura_telhado(L: Dictionary, dx: int, dz: int, w: int, d: int) -> int:
+	var kind: int = int(L["kind"])
+	if kind == 0:
+		return 0
+	if kind == 1:
+		if w >= d:
+			return mini(dz, d - 1 - dz)
+		return mini(dx, w - 1 - dx)
+	return mini(mini(dx, w - 1 - dx), mini(dz, d - 1 - dz))
 
 
 static func place_favelas(data: PackedByteArray, bx: int, bz: int) -> int:
@@ -502,12 +517,16 @@ static func place_favelas(data: PackedByteArray, bx: int, bz: int) -> int:
 							elif r3 == 1 and dx == 1 and dz == 1:
 								id = Blk.LAMP
 							_put(data, lx, lbase + rel, lz, id)
-						_put(data, lx, ltop + 1, lz, int(L["roof"]))
-						if dx == 1 and dz == 1 and L["tank"]:
-							_put(data, lx, ltop + 2, lz, Blk.STONE)
-						if dx == lw - 2 and dz == ld - 2 and L["lamp"]:
-							_put(data, lx, ltop + 2, lz, Blk.LAMP)
-						max_top = maxi(max_top, ltop + 2)
+						# teto em degraus: cada coluna sobe ate a altura dela; a laje tem so 1 bloco
+						var e: int = _altura_telhado(L, dx, dz, lw, ld)
+						for k in range(e + 1):
+							_put(data, lx, ltop + 1 + k, lz, int(L["roof"]))
+						if L["kind"] == 0:
+							if dx == 1 and dz == 1 and L["tank"]:
+								_put(data, lx, ltop + 2, lz, Blk.STONE)
+							if dx == lw - 2 and dz == ld - 2 and L["lamp"]:
+								_put(data, lx, ltop + 2, lz, Blk.LAMP)
+						max_top = maxi(max_top, ltop + 2 + e)
 			for P in zone["links"]:
 				var pa: int = P["a"]
 				var pb: int = P["b"]
