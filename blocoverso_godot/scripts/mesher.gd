@@ -204,15 +204,20 @@ static func build(snap: Dictionary) -> Array:
 			lamps.append(Vector3i(li % Gen.CS, li / (Gen.CS * Gen.CS), (li % (Gen.CS * Gen.CS)) / Gen.CS))
 	var col_top := PackedInt32Array()
 	col_top.resize(Gen.CS * Gen.CS)
+	# bioma do mar de cada coluna, com 1 coluna de margem em volta do chunk. A rugosidade e a cor da agua
+	# sao medias das 4 colunas em volta de cada vertice: os blocos que dividem uma quina recebem o mesmo
+	# valor, senao a onda abre fenda na borda entre biomas
 	var sea_type := PackedByteArray()
-	sea_type.resize(Gen.CS * Gen.CS)
+	sea_type.resize((Gen.CS + 2) * (Gen.CS + 2))
+	for z in range(-1, Gen.CS + 1):
+		for x in range(-1, Gen.CS + 1):
+			sea_type[(x + 1) * (Gen.CS + 2) + (z + 1)] = Gen.sea_bio_at(bx + x, bz + z)
 	for z in range(Gen.CS):
 		for x in range(Gen.CS):
 			var yy: int = top
 			while yy > 0 and not Blk.is_opaque(data[Gen.cidx(x, yy, z)]):
 				yy -= 1
 			col_top[z * Gen.CS + x] = yy + 1
-			sea_type[z * Gen.CS + x] = Gen.sea_bio_at(bx + x, bz + z)
 	# cache de umidade da areia: calculado so quando a coluna tem areia (-1 = ainda nao calculado)
 	var wet: Array = []
 	wet.resize(Gen.CS * Gen.CS)
@@ -307,7 +312,6 @@ static func _face(c: Ctx, x: int, y: int, z: int, id: int, fi: int, B: Buf, col_
 	if id == Blk.WATER:
 		lower = _g(c, x, y + 1, z) != Blk.WATER
 	var col_i: int = z * Gen.CS + x
-	var sea: int = sea_type[col_i]
 	var aoA: Array = [0, 0, 0, 0]
 	for k in range(4):
 		var v: Array = fc[k]
@@ -334,14 +338,23 @@ static func _face(c: Ctx, x: int, y: int, z: int, id: int, fi: int, B: Buf, col_
 				foam = minf(1.0, float(a1 + a2 + a3) * 0.65)
 			# profundidade suavizada: media das 4 colunas em volta do vertice, sem degraus no fundo
 			var dsum: float = 0.0
+			var rsum: float = 0.0
+			var sh: Color = Color(0.0, 0.0, 0.0)
+			var dp: Color = Color(0.0, 0.0, 0.0)
 			for ox2 in [-1, 0]:
 				for oz2 in [-1, 0]:
-					dsum += _sea_depth(c, x + v[0] + ox2, z + v[2] + oz2, dcache)
+					var ax: int = x + v[0] + ox2
+					var az: int = z + v[2] + oz2
+					dsum += _sea_depth(c, ax, az, dcache)
+					var s: int = sea_type[(ax + 1) * (Gen.CS + 2) + (az + 1)]
+					rsum += SEA_ROUGH[s]
+					sh += (SEA_SH[s] as Color)
+					dp += (SEA_DP[s] as Color)
 			var dd: float = minf(1.0, dsum / 4.0 / 6.0)
 			var sh2: float = 1.0 if fi == 3 else 0.82
-			var colr: Color = (SEA_SH[sea] as Color).lerp(SEA_DP[sea] as Color, dd) * sh2
+			var colr: Color = (sh * 0.25).lerp(dp * 0.25, dd) * sh2
 			B.c.append(Color(colr.r, colr.g, colr.b, dd))
-			B.wv.append(Vector2(foam, SEA_ROUGH[sea]))
+			B.wv.append(Vector2(foam, rsum * 0.25))
 		else:
 			var uvc: Array = FACE_UV[fi][k]
 			B.uv.append(Atlas.tile_uv(tile, uvc[0], uvc[1]))
