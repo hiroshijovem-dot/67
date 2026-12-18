@@ -29,7 +29,7 @@ const BIO_FOREST := 1
 const BIO_DESERT := 2
 const BIO_SNOW := 3
 const BIO_NAME := ["Planície", "Floresta", "Deserto", "Neve"]
-const TREE_CHANCE := [0.0085, 0.05, 0.0, 0.012]
+const TREE_CHANCE := [0.02, 0.07, 0.0, 0.02]
 const ORE_CELL := 8
 ## [id do minerio, chance por celula, y minimo, y maximo, raio]
 const ORES := [[23, 0.5, 2, 58, 2.1], [25, 0.38, 2, 40, 1.9], [26, 0.16, 2, 22, 1.6], [27, 0.07, 2, 12, 1.3]]
@@ -158,6 +158,9 @@ static func height_at(x: float, z: float) -> int:
 		h = SEA + 4.5 + inl * 12.0 + JsNoise.fbm(x / 150.0, z / 150.0, 3) * 14.0 * inl + JsNoise.fbm(x / 45.0 + 100.0, z / 45.0 + 100.0, 4) * 6.0 * inl
 		h += maxf(0.0, JsNoise.fbm(x / 90.0 + 500.0, z / 90.0 + 500.0, 3) - 0.12) * 62.0 * inl
 		h = maxf(SEA + 4.5, h)
+		# deserto: dunas, ondas de areia de uns 4 blocos (so no bioma deserto)
+		if h > SEA + 4.5 and biome_at(x, z) == BIO_DESERT:
+			h += (JsNoise.fbm(x / 40.0 + 900.0, z / 40.0 + 900.0, 2) - 0.5) * 6.0 * inl
 	var rd: float = absf(x - river_x(z))
 	if rd < 22.0 and h > SEA + 4.0:
 		var w: float = clampf((22.0 - rd) / 12.0, 0.0, 1.0)
@@ -617,6 +620,29 @@ static func _setv(data: PackedByteArray, bx: int, bz: int, x: int, y: int, z: in
 		data[i] = id
 
 
+## Pedregulho: base de 2x2 no chao (so onde o terreno esta nivelado) com 1 ou 2 blocos de altura.
+static func _pedregulho(data: PackedByteArray, bx: int, bz: int, tx: int, tz: int, gh: int, id: int) -> void:
+	for dz in range(2):
+		for dx in range(2):
+			if height_at(tx + dx, tz + dz) != gh:
+				return
+	var alt: int = 1 + floori(JsNoise.hash2(tx + 41, tz + 3) * 2.0)
+	for dz in range(2):
+		for dx in range(2):
+			for k in range(1, alt + 1):
+				_setv(data, bx, bz, tx + dx, gh + k, tz + dz, id, false)
+
+
+## Arbusto: uma copa baixa de folhas (3x3, com as pontas soltas) e um miolo mais alto.
+static func _arbusto(data: PackedByteArray, bx: int, bz: int, tx: int, tz: int, gh: int) -> void:
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			if absi(dx) == 1 and absi(dz) == 1 and JsNoise.hash2(tx + dx * 13, tz + dz * 29) < 0.5:
+				continue
+			_setv(data, bx, bz, tx + dx, gh + 1, tz + dz, Blk.LEAVES, false)
+	_setv(data, bx, bz, tx, gh + 2, tz, Blk.LEAVES, false)
+
+
 static func top_y(data: PackedByteArray) -> int:
 	for y in range(CH - 1, -1, -1):
 		var base: int = y * CS * CS
@@ -791,15 +817,32 @@ static func gen_chunk(cx: int, cz: int, edits: Dictionary) -> ChunkData:
 						if dx == 0 and dz == 0 and ly <= gh + trunk:
 							continue
 						_setv(data, bx, bz, tx + dx, ly, tz + dz, Blk.LEAVES, false)
+	# pedregulhos (planicie: pedra; neve: gelo) e arbustos (floresta): pequenos e deterministicos
+	for tz in range(bz - 3, bz + CS + 3):
+		for tx in range(bx - 3, bx + CS + 3):
+			var dh: float = JsNoise.hash2(tx * 19 + 5, tz * 23 + 7)
+			if dh > 0.03:
+				continue
+			var dbio: int = biome_at(tx, tz)
+			var dgh: int = height_at(tx, tz)
+			var dsup: int = surface_block(dgh, dbio)
+			if dgh < SEA + 4 or (dsup != Blk.GRASS and dsup != Blk.SNOW):
+				continue
+			if dh < 0.012 and dbio == BIO_PLAINS and dsup == Blk.GRASS:
+				_pedregulho(data, bx, bz, tx, tz, dgh, Blk.STONE)
+			elif dh < 0.012 and dbio == BIO_SNOW:
+				_pedregulho(data, bx, bz, tx, tz, dgh, Blk.GELO)
+			elif dbio == BIO_FOREST and dsup == Blk.GRASS:
+				_arbusto(data, bx, bz, tx, tz, dgh)
 	# cactos no deserto
 	for tz in range(bz, bz + CS):
 		for tx in range(bx, bx + CS):
-			if JsNoise.hash2(tx * 5 + 3, tz * 9 + 1) > 0.012 or bio_arr[(tz - bz) * CS + (tx - bx)] != BIO_DESERT:
+			if JsNoise.hash2(tx * 5 + 3, tz * 9 + 1) > 0.03 or bio_arr[(tz - bz) * CS + (tx - bx)] != BIO_DESERT:
 				continue
 			var gh2: int = height_at(tx, tz)
 			if gh2 < SEA + 4:
 				continue
-			var hc: int = 2 + floori(JsNoise.hash2(tx + 7, tz + 2) * 3.0)
+			var hc: int = 2 + floori(JsNoise.hash2(tx + 7, tz + 2) * 4.0)
 			for y in range(gh2 + 1, mini(gh2 + hc + 1, CH)):
 				data[cidx(tx - bx, y, tz - bz)] = Blk.CACTUS
 	# palmeiras nas praias
