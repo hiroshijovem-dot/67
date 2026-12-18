@@ -2403,7 +2403,8 @@ function preload(r) {
 }
 function init() {
   applySettings(false);
-  const sp = dimPos[DIM] || (DIM === 'earth' && save && save.player) || null;
+  // na Terra o jogador sempre nasce no litoral (findSpawn); a posicao salva so vale para a Lua
+  const sp = DIM === 'earth' ? null : (dimPos[DIM] || null);
   if (sp) {
     Object.assign(player, sp);
     player.y += 0.05;
