@@ -34,6 +34,8 @@ var sun_ref: DirectionalLight3D = null
 var msg_t: float = 0.0
 ## tempo minimo entre uma quebra/colocacao e a proxima (segurando o botao, repete nesse ritmo)
 const ACAO_ATRASO := 0.3
+const VIDA_MAX := 10.0          # 10 de vida = 10 coracoes (1 por coracao)
+const DANO_JOGADOR := 4.0       # dano de cada golpe do jogador num monstro
 var cool: float = 0.0
 var mouse_l: bool = false
 var mouse_r: bool = false
@@ -58,6 +60,13 @@ var was_in_water: bool = false
 var sea_sound: SeaSound
 var fish: Fishes
 var bichos: Bichos = null
+var monstros: Monstros = null   # zumbis, esqueletos e aranhas da noite
+var vida: float = VIDA_MAX      # vida do jogador (coracoes)
+var sem_dano_t: float = 0.0     # segundos desde o ultimo golpe: depois de 5 s a vida volta
+var regen_t: float = 0.0
+var dor_t: float = 0.0          # tempo do pisca vermelho ao levar dano
+var dor_rect: ColorRect
+var coracoes: Coracoes
 var last_splash_ms: int = -10000
 var menu: Menu
 var hud_layer: CanvasLayer
@@ -190,6 +199,12 @@ func _start_world(entry: Dictionary) -> void:
 	add_child(fish)
 	bichos = Bichos.new(world)
 	add_child(bichos)
+	monstros = Monstros.new(world)
+	add_child(monstros)
+	vida = VIDA_MAX
+	sem_dano_t = 0.0
+	regen_t = 0.0
+	dor_t = 0.0
 	steve = SteveScript.new()
 	add_child(steve)
 	steve.visible = terceira
@@ -218,6 +233,9 @@ func _leave_world() -> void:
 	if bichos != null:
 		bichos.queue_free()
 		bichos = null
+	if monstros != null:
+		monstros.queue_free()
+		monstros = null
 	if steve != null:
 		steve.queue_free()
 		steve = null
@@ -471,8 +489,8 @@ func _setup_hud() -> void:
 	# nome do bloco / avisos (#blockname): centralizado, 84 px acima da base
 	msg_label = _label(16, true, 2)
 	msg_label.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	msg_label.offset_top = -110
-	msg_label.offset_bottom = -84
+	msg_label.offset_top = -140
+	msg_label.offset_bottom = -114
 	msg_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	msg_label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 	cl.add_child(msg_label)
@@ -487,6 +505,16 @@ func _setup_hud() -> void:
 	hb_style.set_content_margin_all(4)
 	hb.add_theme_stylebox_override("panel", hb_style)
 	cl.add_child(hb)
+	# coracoes da vida, logo acima da barra de itens
+	coracoes = Coracoes.new()
+	coracoes.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	coracoes.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	coracoes.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	coracoes.offset_left = -99.0
+	coracoes.offset_right = 99.0
+	coracoes.offset_bottom = -88.0
+	coracoes.offset_top = -104.0
+	cl.add_child(coracoes)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 4)
 	hb.add_child(row)
@@ -674,6 +702,12 @@ func _setup_fx() -> void:
 	under_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	under_rect.visible = false
 	cl.add_child(under_rect)
+	# pisca vermelho quando um monstro acerta o jogador
+	dor_rect = ColorRect.new()
+	dor_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dor_rect.color = Color(0.85, 0.0, 0.0, 0.0)
+	dor_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cl.add_child(dor_rect)
 
 
 func _water_fx(prev_vy: float) -> void:
@@ -759,6 +793,11 @@ func _process(delta: float) -> void:
 	fish.update(dt, player.x, player.y, player.z)
 	if bichos != null:
 		bichos.update(dt, player.x, player.y, player.z)
+	if monstros != null:
+		var dano: float = monstros.update(dt, player.x, player.y, player.z, Dia.luz(dia_t))
+		if dano > 0.0:
+			_sofre(dano)
+	_vida_quadro(dt)
 	world.update(player.x, player.z, RD, 2, 2)
 	var olho := Vector3(player.x, player.y + Player.EYE, player.z)
 	camera.rotation = Vector3(player.pitch, player.yaw, player.roll)
@@ -887,7 +926,48 @@ func _acoes_mouse(dt: float) -> void:
 		cool = ACAO_ATRASO
 
 
+## Dano no jogador: tira coracoes; com a vida no zero, volta para a superficie com a vida cheia.
+func _sofre(d: float) -> void:
+	vida = maxf(0.0, vida - d)
+	sem_dano_t = 0.0
+	regen_t = 0.0
+	dor_t = 0.4
+	if vida <= 0.0:
+		_morre()
+
+
+func _morre() -> void:
+	_respawn()
+	vida = VIDA_MAX
+	_say("Os monstros te derrubaram. Você voltou para a superfície.", 3.0)
+
+
+## Quadro da vida: volta meio coracao por segundo depois de 5 s sem apanhar; pisca de vermelho; atualiza os coracoes.
+func _vida_quadro(dt: float) -> void:
+	sem_dano_t += dt
+	if vida < VIDA_MAX and sem_dano_t > 5.0:
+		regen_t += dt
+		if regen_t >= 1.0:
+			regen_t -= 1.0
+			vida = minf(VIDA_MAX, vida + 0.5)
+	dor_t = maxf(0.0, dor_t - dt)
+	dor_rect.color = Color(0.85, 0.0, 0.0, clampf(dor_t / 0.4, 0.0, 1.0) * 0.35)
+	coracoes.set_vida(vida)
+
+
+## Golpe do jogador: primeiro tenta um monstro na frente do olhar; so quebra bloco se nao acertou nenhum.
 func _break() -> void:
+	var olho := Vector3(player.x, player.y + Player.EYE, player.z)
+	var dir: Vector3 = -camera.global_transform.basis.z
+	if monstros != null:
+		# o alcance para no bloco mirado: nao acerta monstro que esta atras de parede
+		var alc: float = 3.6
+		if not target.is_empty():
+			alc = minf(alc, (Vector3(target["x"] + 0.5, target["y"] + 0.5, target["z"] + 0.5) - olho).length())
+		if monstros.acerta(olho, dir, DANO_JOGADOR, alc):
+			if steve != null:
+				steve.balancar()
+			return
 	if target.is_empty():
 		return
 	var y: int = target["y"]
