@@ -105,18 +105,30 @@ function moonH(x, z) {
   }
   return Math.max(6, Math.min(CH - 8, Math.floor(h)));
 }
+// continente: a costa e uma curva com ruido ao redor do centro do mundo (raio medio CONT_R)
+const CONT_R = 430;
+function coastR(x, z) {
+  const d = Math.hypot(x, z) || 1, c = x / d, s = z / d;
+  return CONT_R + 95 * fbm(c * 1.2 + 31, s * 1.2 + 17, 4) + 35 * fbm(c * 3.4 + 5, s * 3.4 + 9, 3);
+}
+// distancia aproximada para dentro da costa: positivo = terra, negativo = mar
+function coastDist(x, z) { return coastR(x, z) - Math.hypot(x, z); }
 function heightAt(x, z) {
-  const c = fbm(x / 150, z / 150, 3);
-  let h = 28 + c * 16;
-  h += fbm(x / 45 + 100, z / 45 + 100, 4) * 7;
-  const m = Math.max(0, fbm(x / 90 + 500, z / 90 + 500, 3) - 0.12);
-  h += m * 62;
-  // praias suaves: achata as alturas perto do nivel do mar (faixas largas de areia)
-  const d = h - (SEA + 0.5);
-  if (d > -4 && d < 5) h = SEA + 0.5 + d * 0.4;
-  else if (d >= 5) h = SEA + 0.5 + 2 + (d - 5);
-  else h = SEA + 0.5 - 1.6 + (d + 4);
+  const s = coastDist(x, z);
+  let h;
+  if (s < 0) {                                       // mar: o fundo desce suave a partir da praia
+    h = SEA + 0.5 + Math.max(-12, s * 0.3) + fbm(x / 60 + 300, z / 60 + 300, 2) * 1.2;
+  } else if (s < 10) {                               // borda: so essa faixa e praia de areia
+    h = SEA + 0.5 + s * 0.27 + fbm(x / 20 + 7, z / 20 + 7, 2) * 0.5;
+  } else {                                           // interior: planicies, colinas e montanhas
+    const inl = Math.min(1, (s - 10) / 50);
+    h = SEA + 4.5 + inl * 12 + fbm(x / 150, z / 150, 3) * 14 * inl + fbm(x / 45 + 100, z / 45 + 100, 4) * 6 * inl;
+    h += Math.max(0, fbm(x / 90 + 500, z / 90 + 500, 3) - 0.12) * 62 * inl;
+    h = Math.max(SEA + 4.5, h);
+  }
   const rd = Math.abs(x - riverX(z));
+  // varzea: perto do rio o chao baixa para quase o nivel das pontes (sem barranco alto nas margens)
+  if (rd < 22 && h > SEA + 4) { const w = Math.max(0, Math.min(1, (22 - rd) / 12)); h += (SEA + 4 - h) * w; }
   if (rd < 9) { const t = Math.max(0, Math.min(1, (rd - 3.5) / 5)); h = (SEA - 3) + (h - (SEA - 3)) * t; }
   return Math.max(3, Math.min(CH - 4, Math.floor(h)));
 }
@@ -305,8 +317,8 @@ matAlga.onBeforeCompile = sh => {
   sh.uniforms.uTime = waterU.uTime;
   sh.vertexShader = 'uniform float uTime;\nattribute float foam;\n' + sh.vertexShader.replace('#include <begin_vertex>', `
     vec3 transformed = vec3(position);
-    transformed.x += foam * 0.09 * sin(uTime * 1.6 + position.x * 2.3 + position.z * 1.7);
-    transformed.z += foam * 0.07 * cos(uTime * 1.25 + position.z * 2.1);`);
+    transformed.x += foam * 0.05 * sin(uTime * 1.6 + position.x * 2.3 + position.z * 1.7);
+    transformed.z += foam * 0.04 * cos(uTime * 1.25 + position.z * 2.1);`);
 };
 
 // ceu: sol, lua, estrelas
@@ -443,20 +455,16 @@ const FAV_Z = 64, FAV_P = 8, FAV_N = 7;      // zona de favela 64x64, lotes com 
 const BR_STEP = 120, BR_OFF = 60, DECK = SEA + 1;
 const favCache = new Map(), bridgeCache = new Map();
 
-// zona de favela perto da praia: lotes de casas empilhadas, passarelas entre telhados e roupas penduradas
+// zona de favela: lotes de casas empilhadas, passarelas entre telhados e roupas penduradas; so entram as casas
+// a uns 15 segundos andando da praia (FAV_BAND, 52 a 80 blocos para dentro)
+const FAV_BAND = [52, 80];
 function favelaZone(zx, zz) {
   const k = zx + ',' + zz;
   if (favCache.has(k)) return favCache.get(k);
   let out = null;
-  if (hash2(zx * 37 + 11, zz * 53 + 7) < 0.5) {
-    const x = zx * FAV_Z + FAV_Z / 2, z = zz * FAV_Z + FAV_Z / 2;
-    const h = heightAt(x, z);
-    let near = false;
-    for (let a = 0; a < 12 && !near; a++) {
-      const ca = Math.cos(a * Math.PI / 6), sa = Math.sin(a * Math.PI / 6);
-      for (let dd = 6; dd <= 30; dd += 4) if (heightAt(Math.round(x + ca * dd), Math.round(z + sa * dd)) < SEA) { near = true; break; }
-    }
-    if (near && h >= SEA + 2 && h <= SEA + 16) out = favelaLots(zx, zz);
+  if (hash2(zx * 37 + 11, zz * 53 + 7) < 0.8) {
+    const sd = coastDist(zx * FAV_Z + FAV_Z / 2, zz * FAV_Z + FAV_Z / 2);
+    if (sd > FAV_BAND[0] - 30 && sd < FAV_BAND[1] + 30) out = favelaLots(zx, zz);
   }
   favCache.set(k, out);
   return out;
@@ -468,7 +476,7 @@ function favelaLots(zx, zz) {
     grid.push([]);
     for (let j = 0; j < FAV_N; j++) {
       grid[i].push(null);
-      if (hash2(zx * 131 + i * 17 + 3, zz * 97 + j * 29 + 5) < 0.3) continue;   // lote vazio (quintal)
+      if (hash2(zx * 131 + i * 17 + 3, zz * 97 + j * 29 + 5) < 0.2) continue;   // lote vazio (quintal)
       const ox = X0 + i * FAV_P + Math.floor(hash2(zx * 7 + i * 3, zz * 11 + j) * 2);
       const oz = Z0 + j * FAV_P + Math.floor(hash2(zx * 5 + j, zz * 13 + i * 7) * 2);
       const w = 4 + Math.floor(hash2(ox + 1, oz * 3) * 3), d = 4 + Math.floor(hash2(ox * 5, oz + 2) * 3);
@@ -476,7 +484,9 @@ function favelaLots(zx, zz) {
       for (const [px, pz] of [[ox, oz], [ox + w - 1, oz], [ox, oz + d - 1], [ox + w - 1, oz + d - 1], [ox + (w >> 1), oz + (d >> 1)]]) {
         const h = heightAt(px, pz); hmin = Math.min(hmin, h); hmax = Math.max(hmax, h);
       }
-      if (hmin < SEA + 1) continue;                                              // nada dentro d'agua
+      if (hmin < SEA + 1 || hmax - hmin > 9) continue;
+      const sd = coastDist(ox + (w >> 1), oz + (d >> 1));
+      if (sd < FAV_BAND[0] || sd > FAV_BAND[1]) continue;   // so a ~15 s andando da praia
       const pick = hash2(ox * 3 + 1, oz * 5 + 2);
       const wall = pick < 0.18 ? PLANKS : pick < 0.3 ? TBLUE : pick < 0.42 ? TPINK : pick < 0.54 ? TYELLOW
         : pick < 0.64 ? TGREEN : pick < 0.82 ? BRICK : STONE;
@@ -566,7 +576,7 @@ function riverBridge(bzN) {
   if (bridgeCache.has(bzN)) return bridgeCache.get(bzN);
   const rx = Math.round(riverX(bzN));
   const nb = [heightAt(rx - 13, bzN), heightAt(rx + 13, bzN)];
-  const ok = hash2(bzN * 3 + 1, 9) < 0.8 && heightAt(rx, bzN) < SEA && nb.every(h => Math.abs(h - DECK) <= 8);
+  const ok = hash2(bzN * 3 + 1, 9) < 0.8 && heightAt(rx, bzN) < SEA && nb.every(h => Math.abs(h - DECK) <= 8) && coastDist(rx, bzN) > 14;
   const v = ok ? { rx, nb } : null;
   bridgeCache.set(bzN, v);
   return v;
@@ -685,7 +695,8 @@ function buildMesh(ch) {
     if (!id) continue;
     if (id === ALGA) { // dois planos cruzados por bloco; a altura (0 a 1) define o quanto a alga balanca
       const tile = 24, tu0 = (tile % ACOLS) / ACOLS, tv0 = 1 - (Math.floor(tile / ACOLS) + 1) / AROWS;
-      const wx = bx + x, wz = bz + z, shade = 0.8 + hash2(wx * 3 + 1, wz * 5 + y) * 0.35;
+      const wx = bx + x, wz = bz + z, shade = 0.8 + hash2(wx * 3 + 1, wz * 5 + 7) * 0.3;   // mesma cor no talo inteiro
+      let sb = y; while (sb > 0 && get(x, sb - 1, z) === ALGA) sb--;                       // base do talo
       for (const q of [[0, 0, 1, 1], [1, 0, 0, 1]]) {
         const base = A.p.length / 3;
         const verts = [[q[0], 0, q[1], 0, 0], [q[2], 0, q[3], 1, 0], [q[0], 1, q[1], 0, 1], [q[2], 1, q[3], 1, 1]];
@@ -694,7 +705,7 @@ function buildMesh(ch) {
           A.n.push(0, 1, 0);
           A.u.push(tu0 + (u * (1 - 0.0016) + 0.0008) / ACOLS, tv0 + (v * (1 - 0.0016) + 0.0008) / AROWS);
           A.c.push(shade, shade * 1.05, shade * 0.95);
-          A.f.push(py);
+          A.f.push(y - sb + py);   // altura contada a partir da base: o balanco e continuo entre blocos
         }
         A.i.push(base, base + 1, base + 3, base, base + 3, base + 2);
       }
@@ -706,7 +717,7 @@ function buildMesh(ch) {
     for (const f of FACES) {
       const nid = get(x + f.n[0], y + f.n[1], z + f.n[2]);
       if (opaque) { if (isOpaque(nid)) continue; }
-      else if (id === WATER) { if (nid !== AIR && nid !== ALGA) continue; }
+      else if (id === WATER) { if (nid !== AIR) continue; }
       else if (nid === id || isOpaque(nid)) continue;
       const tile = tiles[f.slot];
       const tu = (tile % ACOLS) / ACOLS, tv = 1 - (Math.floor(tile / ACOLS) + 1) / AROWS;
@@ -891,32 +902,24 @@ function palmNear(x, z, r) {
 let spawnCache = null;
 function findSpawn() {
   if (spawnCache && spawnCache.seed === SEED) return spawnCache.v;
+  // nasce na praia: anda do centro do continente ate a costa, numa direcao sorteada pela semente
   let v = null;
-  for (let r = 0; r < 1600 && !v; r += 4) {
-    const steps = Math.max(1, Math.min(48, Math.floor(r / 2)));
-    for (let a = 0; a < steps && !v; a++) {
-      const ang = a * Math.PI * 2 / steps;
-      const x = Math.round(Math.cos(ang) * r) + 8, z = Math.round(Math.sin(ang) * r) + 8;
-      const h = heightAt(x, z);
-      if (h < SEA + 2 || h > SEA + 3 || palmNear(x, z, 3)) continue;
-      let best = null;
-      for (let k = 0; k < 16; k++) {
-        const aa = k * Math.PI / 8, cx = Math.cos(aa), cz = Math.sin(aa);
-        for (let dd = 3; dd <= 14; dd++) {
-          if (heightAt(Math.round(x + cx * dd), Math.round(z + cz * dd)) < SEA) { if (!best || dd < best.d) best = { d: dd, dx: cx, dz: cz }; break; }
-        }
+  const ang0 = (SEED % 6283) / 1000, dxA = Math.cos(ang0), dzA = Math.sin(ang0);
+  for (let r = 0; r < 900 && !v; r++) {
+    const x = Math.round(dxA * r), z = Math.round(dzA * r);
+    if (coastDist(x, z) > 2.5) continue;
+    const h = heightAt(x, z);
+    if (h < SEA + 1) continue;
+    let best = null;
+    for (let k = 0; k < 16; k++) {
+      const aa = k * Math.PI / 8, cx = Math.cos(aa), cz = Math.sin(aa);
+      for (let dd = 1; dd <= 14; dd++) {
+        if (heightAt(Math.round(x + cx * dd), Math.round(z + cz * dd)) < SEA) { if (!best || dd < best.d) best = { d: dd, dx: cx, dz: cz }; break; }
       }
-      if (best) v = [x, h, z, Math.atan2(-best.dx, -best.dz)];
     }
+    if (best) v = [x, h, z, Math.atan2(-best.dx, -best.dz)];
   }
-  if (!v) {
-    for (let r = 0; r < 200 && !v; r += 3) for (let a = 0; a < 12 && !v; a++) {
-      const x = Math.round(Math.cos(a * Math.PI / 6) * r) + 8, z = Math.round(Math.sin(a * Math.PI / 6) * r) + 8;
-      const h = heightAt(x, z);
-      if (h > SEA + 1 && h < 38 && !treeNear(x, z, 4)) v = [x, h, z];
-    }
-  }
-  if (!v) v = [8, Math.max(heightAt(8, 8), SEA), 8];
+  if (!v) v = [0, Math.max(heightAt(0, 0), SEA), 0];
   spawnCache = { seed: SEED, v };
   return v;
 }
@@ -1060,7 +1063,7 @@ const rings = [];
 const dropGeo = new THREE.BoxGeometry(0.09, 0.09, 0.09), ringGeo = new THREE.RingGeometry(0.25, 0.36, 28);
 const dropMat = new THREE.MeshBasicMaterial({ color: 0xe8f8ff });
 const foamMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-const bubbleGeo = new THREE.BoxGeometry(0.08, 0.08, 0.08);
+const bubbleGeo = new THREE.SphereGeometry(0.07, 6, 5);
 const bubbleMat = new THREE.MeshBasicMaterial({ color: 0xdff6ff, transparent: true, opacity: 0.7 });
 let shake = 0, wakeT = 0, bubT = 0;
 // topo da agua logo acima de (x, y, z)
@@ -1472,21 +1475,24 @@ function buildMob(type, variant) {
     mbox(o.body, 0.1, 0.22, 0.1, 0xf08a24, -0.12, 0.11, 0.05);
     mbox(o.body, 0.1, 0.22, 0.1, 0xf08a24, 0.12, 0.11, 0.05);
   } else if (type === 'peixinho') {
+    // peixe de frente em +z: cabeca, meio e cauda afilando; barbatanas rentes ao corpo
     const c = variant || 0xff8c3c;
     o.body = new THREE.Group(); g.add(o.body);
-    mbox(o.body, 0.2, 0.22, 0.46, c, 0, 0.2, 0);                          // corpo
-    mbox(o.body, 0.13, 0.07, 0.4, 0xfff4e0, 0, 0.1, 0);                    // barriga clara
-    mbox(o.body, 0.205, 0.05, 0.12, 0xffffff, 0, 0.22, 0.04);              // faixa branca
-    mbox(o.body, 0.02, 0.09, 0.16, c, 0, 0.36, -0.02);                     // barbatana dorsal
-    mbox(o.body, 0.12, 0.02, 0.1, c, -0.13, 0.12, 0.06);                   // barbatanas laterais
-    mbox(o.body, 0.12, 0.02, 0.1, c, 0.13, 0.12, 0.06);
+    mbox(o.body, 0.16, 0.18, 0.16, c, 0, 0.2, 0.12);                        // cabeca
+    mbox(o.body, 0.2, 0.22, 0.2, c, 0, 0.2, -0.04);                          // meio do corpo
+    mbox(o.body, 0.12, 0.16, 0.18, c, 0, 0.19, -0.22);                       // traseiro
+    mbox(o.body, 0.14, 0.05, 0.36, 0xfff4e0, 0, 0.08, -0.02);                // barriga clara
+    mbox(o.body, 0.205, 0.03, 0.14, 0xffffff, 0, 0.2, -0.04);                // faixa branca
+    mbox(o.body, 0.02, 0.08, 0.14, c, 0, 0.32, -0.04);                       // barbatana dorsal (fina)
+    mbox(o.body, 0.02, 0.1, 0.08, c, -0.1, 0.14, 0.0);                       // barbatanas laterais, rentes
+    mbox(o.body, 0.02, 0.1, 0.08, c, 0.1, 0.14, 0.0);
     for (const s of [-1, 1]) {
-      mbox(o.body, 0.07, 0.07, 0.04, 0xffffff, s * 0.1, 0.27, 0.22, true);      // olho
-      mbox(o.body, 0.035, 0.035, 0.04, 0x111111, s * 0.105, 0.27, 0.245, true); // pupila
+      mbox(o.body, 0.06, 0.06, 0.02, 0xffffff, s * 0.055, 0.24, 0.205, true);   // olho na frente da cabeca
+      mbox(o.body, 0.03, 0.03, 0.02, 0x111111, s * 0.058, 0.24, 0.22, true);    // pupila
     }
-    const tail = new THREE.Group(); tail.position.set(0, 0.2, -0.24); o.body.add(tail);
-    mbox(tail, 0.02, 0.2, 0.14, c, 0, 0, -0.07);                           // cauda (balanca)
-    mbox(tail, 0.02, 0.12, 0.08, 0xfff4e0, 0, 0.08, -0.13);                 // ponta da cauda
+    const tail = new THREE.Group(); tail.position.set(0, 0.2, -0.3); o.body.add(tail);
+    mbox(tail, 0.02, 0.18, 0.1, c, 0, 0, -0.04);                              // cauda (balanca)
+    mbox(tail, 0.02, 0.1, 0.07, 0xfff4e0, 0, 0.06, -0.1);                      // lobo da cauda
     o.legs.push(tail);
   } else if (type === 'borboleta') {
     o.body = new THREE.Group(); g.add(o.body);
@@ -2055,6 +2061,9 @@ function frame(now) {
 
   const uw = getBlock(Math.floor(camera.position.x), Math.floor(camera.position.y), Math.floor(camera.position.z)) === WATER;
   if (uw !== underwater) { underwater = uw; waterEl.style.display = uw ? 'block' : 'none'; setFog(); }
+  // debaixo d'agua nao se ve o ceu, o sol, a lua nem as nuvens (elas ignoram a nevoa e apareciam flutuando)
+  sky.visible = !underwater;
+  if (cloudMesh) cloudMesh.visible = !underwater && DIM === 'earth';
 
   if (active()) {
     target = raycast(6);
@@ -2103,6 +2112,6 @@ function init() {
   loadingEl.style.display = 'none';
 }
 // permite que testes automatizados abram o jogo sem clique
-window.__blocoverso = { cs, startMoonTrip, setAscent: v => { ascent = v; }, player, startPlay, getBlock, setBlock, chunks, mobs, addMob, setTime: t => { timeOfDay = t; }, switchDim, favelaZone, riverBridge, riverX, moonH, findSpawn, getDim: () => DIM, rings, particles, splash };
+window.__blocoverso = { cs, startMoonTrip, setAscent: v => { ascent = v; }, player, startPlay, getBlock, setBlock, chunks, mobs, addMob, setTime: t => { timeOfDay = t; }, switchDim, favelaZone, riverBridge, riverX, moonH, findSpawn, heightAt, coastDist, getDim: () => DIM, rings, particles, splash };
 setTimeout(init, 30);
 })();
