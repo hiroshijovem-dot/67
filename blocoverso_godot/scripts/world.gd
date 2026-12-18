@@ -2,6 +2,7 @@ class_name World
 extends Node3D
 ## Mundo: guarda os chunks, gera conforme o jogador anda, monta as malhas e aplica
 ## quebrar/colocar blocos (as edicoes ficam guardadas por chunk e por indice).
+## Terreno e malhas saem em threads: o quadro principal so pede, recebe e liga os nos.
 
 var chunks: Dictionary = {}     # Vector2i -> ChunkData
 var edits: Dictionary = {}      # "cx,cz" -> {indice: id}
@@ -12,13 +13,19 @@ var mat_algae: StandardMaterial3D
 var mat_leaves: ShaderMaterial
 var mat_water: ShaderMaterial
 var edits_dirty: bool = false
-# geracao em segundo plano: uma thread so roda Gen.gen_chunk; chunks e malhas ficam no quadro principal
-var _mutex := Mutex.new()        # protege _queue e _done
-var _sem := Semaphore.new()      # um sinal por pedido na fila, e um para encerrar
-var _thread: Thread
-var _queue: Array = []           # pedidos [Vector2i, serial, edits do chunk]
-var _done: Array = []            # prontos [Vector2i, serial, ChunkData]
-var _asked: Dictionary = {}      # Vector2i -> serial do pedido valido (so o quadro principal mexe aqui)
+# threads: uma para o terreno (Gen.gen_chunk), outra para as malhas (Mesher.build).
+# Cada pedido leva um numero de serie; resposta de pedido que ja nao vale e descartada.
+var _mutex := Mutex.new()        # protege as filas, as respostas e _quit
+var _gsem := Semaphore.new()     # um sinal por pedido de terreno, e um para encerrar
+var _msem := Semaphore.new()     # o mesmo, para as malhas
+var _gthread: Thread
+var _mthread: Thread
+var _gqueue: Array = []          # pedidos de terreno [Vector2i, serie, edits do chunk]
+var _gdone: Array = []           # terrenos prontos [Vector2i, serie, ChunkData]
+var _gasked: Dictionary = {}     # Vector2i -> serie do pedido de terreno valido
+var _mqueue: Array = []          # pedidos de malha [Vector2i, serie, instantaneo]
+var _mdone: Array = []           # malhas prontas [Vector2i, serie, partes]
+var _masked: Dictionary = {}     # Vector2i -> serie do pedido de malha valido
 var _serial: int = 0
 var _quit: bool = false
 
@@ -51,8 +58,24 @@ func _ready() -> void:
 	mat_water = ShaderMaterial.new()
 	mat_water.shader = load("res://shaders/water.gdshader")
 	_make_offsets(12)
-	_thread = Thread.new()
-	_thread.start(_gen_worker)
+	# tabelas da montagem prontas antes de as threads comecarem
+	Mesher.prepare()
+	_gthread = Thread.new()
+	_gthread.start(_gen_worker)
+	_mthread = Thread.new()
+	_mthread.start(_mesh_worker)
+
+
+func _exit_tree() -> void:
+	_mutex.lock()
+	_quit = true
+	_mutex.unlock()
+	_gsem.post()
+	_msem.post()
+	if _gthread != null and _gthread.is_started():
+		_gthread.wait_to_finish()
+	if _mthread != null and _mthread.is_started():
+		_mthread.wait_to_finish()
 
 
 func _make_offsets(rmax: int) -> void:
@@ -117,24 +140,28 @@ func set_block(x: int, y: int, z: int, id: int) -> void:
 		_remesh(cx, cz + 1)
 
 
+## Refaz a malha de um chunk (em thread). Se ja havia um pedido, ele passa a valer menos: o novo ganha.
 func _remesh(cx: int, cz: int) -> void:
-	var cd: ChunkData = chunks.get(Vector2i(cx, cz))
-	if cd != null and cd.built:
-		_build_mesh(cd)
+	var k := Vector2i(cx, cz)
+	var cd: ChunkData = chunks.get(k)
+	if cd != null and (cd.built or _masked.has(k)):
+		_ask_mesh(k)
 
 
 ## Gera chunks e malhas em volta do jogador e descarrega os que ficaram longe.
+## max_gen: pedidos novos de terreno por quadro. max_mesh: pedidos novos de malha por quadro.
 func update(px: float, pz: float, rd: int, max_gen: int, max_mesh: int) -> void:
 	var pcx: int = floori(px) >> 4
 	var pcz: int = floori(pz) >> 4
 	_collect(pcx, pcz, rd)
+	_collect_meshes()
 	_drop_far(pcx, pcz, rd)
 	var asked_n: int = 0
 	for o in offsets:
 		if absi(o.x) > rd + 1 or absi(o.y) > rd + 1:
 			continue
 		var k := Vector2i(pcx + o.x, pcz + o.y)
-		if chunks.has(k) or _asked.has(k):
+		if chunks.has(k) or _gasked.has(k):
 			continue
 		if asked_n >= max_gen:
 			break
@@ -148,11 +175,11 @@ func update(px: float, pz: float, rd: int, max_gen: int, max_mesh: int) -> void:
 			continue
 		var k2 := Vector2i(pcx + o.x, pcz + o.y)
 		var cd: ChunkData = chunks.get(k2)
-		if cd == null or (cd.built and not cd.dirty):
+		if cd == null or (cd.built and not cd.dirty) or _masked.has(k2):
 			continue
 		if not _has_neighbors(k2):
 			continue
-		_build_mesh(cd)
+		_ask_mesh(k2)
 		mesh_n += 1
 	var far: Array = []
 	for k3 in chunks.keys():
@@ -173,83 +200,23 @@ func load_now(px: float, pz: float, rd: int) -> void:
 		var k := Vector2i(pcx + o.x, pcz + o.y)
 		if chunks.has(k):
 			continue
-		_asked.erase(k)   # um pedido antigo desse chunk nao vale mais
+		_gasked.erase(k)   # um pedido antigo desse chunk nao vale mais
 		chunks[k] = Gen.gen_chunk(k.x, k.y, edits)
 
 
-## Thread de geracao: so roda Gen.gen_chunk. Nao toca em chunks, edits nem em nos da cena.
-func _gen_worker() -> void:
-	while true:
-		_sem.wait()
-		_mutex.lock()
-		if _quit:
-			_mutex.unlock()
-			return
-		var job: Array = []
-		if not _queue.is_empty():
-			job = _queue.pop_front()
-		_mutex.unlock()
-		if job.is_empty():
-			continue   # pedido descartado enquanto esperava
-		var k: Vector2i = job[0]
-		var cd: ChunkData = Gen.gen_chunk(k.x, k.y, job[2])
-		_mutex.lock()
-		_done.append([k, job[1], cd])
-		_mutex.unlock()
-
-
-## Pede a thread o chunk k. Os edits do chunk vao como copia: o quadro principal segue mexendo neles.
-func _ask(k: Vector2i) -> void:
-	_serial += 1
-	_asked[k] = _serial
-	var key: String = str(k.x) + "," + str(k.y)
-	var one: Dictionary = {}
-	var e = edits.get(key)
-	if e != null:
-		one[key] = e.duplicate()
-	_mutex.lock()
-	_queue.append([k, _serial, one])
-	_mutex.unlock()
-	_sem.post()
-
-
-## Entrega os chunks que a thread terminou. Resultado de pedido que ja nao vale (serial diferente) e descartado.
-func _collect(pcx: int, pcz: int, rd: int) -> void:
-	_mutex.lock()
-	var got: Array = _done.duplicate()
-	_done.clear()
-	_mutex.unlock()
-	for item in got:
-		var k: Vector2i = item[0]
-		if _asked.get(k) != item[1]:
+## Monta na hora, no quadro principal, as malhas em volta do ponto. So no inicio, antes do primeiro quadro.
+func build_now(px: float, pz: float, rd: int) -> void:
+	var pcx: int = floori(px) >> 4
+	var pcz: int = floori(pz) >> 4
+	for o in offsets:
+		if absi(o.x) > rd or absi(o.y) > rd:
 			continue
-		_asked.erase(k)
-		if chunks.has(k) or absi(k.x - pcx) > rd + 3 or absi(k.y - pcz) > rd + 3:
+		var k := Vector2i(pcx + o.x, pcz + o.y)
+		var cd: ChunkData = chunks.get(k)
+		if cd == null or (cd.built and not cd.dirty) or not _has_neighbors(k):
 			continue
-		chunks[k] = item[2]
-
-
-## Tira da fila os pedidos que ja ficaram longe do jogador.
-func _drop_far(pcx: int, pcz: int, rd: int) -> void:
-	_mutex.lock()
-	var keep: Array = []
-	for job in _queue:
-		var k: Vector2i = job[0]
-		if absi(k.x - pcx) <= rd + 2 and absi(k.y - pcz) <= rd + 2:
-			keep.append(job)
-		elif _asked.get(k) == job[1]:
-			_asked.erase(k)
-	_queue = keep
-	_mutex.unlock()
-
-
-func _exit_tree() -> void:
-	_mutex.lock()
-	_quit = true
-	_mutex.unlock()
-	_sem.post()
-	if _thread != null and _thread.is_started():
-		_thread.wait_to_finish()
+		_masked.erase(k)   # um pedido de malha desse chunk nao vale mais
+		_attach(cd, Mesher.build(_snapshot(cd)))
 
 
 func _has_neighbors(k: Vector2i) -> bool:
@@ -265,13 +232,150 @@ func _unload(k: Vector2i) -> void:
 	if cd != null and cd.node != null:
 		cd.node.queue_free()
 	chunks.erase(k)
+	_masked.erase(k)
 
 
-func _build_mesh(cd: ChunkData) -> void:
+# ---------------------------------------------------------------- threads
+
+## Thread do terreno: so roda Gen.gen_chunk. Nao toca em chunks, edits nem em nos da cena.
+func _gen_worker() -> void:
+	while true:
+		_gsem.wait()
+		_mutex.lock()
+		if _quit:
+			_mutex.unlock()
+			return
+		var job: Array = []
+		if not _gqueue.is_empty():
+			job = _gqueue.pop_front()
+		_mutex.unlock()
+		if job.is_empty():
+			continue   # pedido descartado enquanto esperava
+		var k: Vector2i = job[0]
+		var cd: ChunkData = Gen.gen_chunk(k.x, k.y, job[2])
+		_mutex.lock()
+		_gdone.append([k, job[1], cd])
+		_mutex.unlock()
+
+
+## Thread das malhas: so roda Mesher.build sobre o instantaneo recebido. Nao toca no mundo.
+func _mesh_worker() -> void:
+	while true:
+		_msem.wait()
+		_mutex.lock()
+		if _quit:
+			_mutex.unlock()
+			return
+		var job: Array = []
+		if not _mqueue.is_empty():
+			job = _mqueue.pop_front()
+		_mutex.unlock()
+		if job.is_empty():
+			continue
+		var parts: Array = Mesher.build(job[2])
+		_mutex.lock()
+		_mdone.append([job[0], job[1], parts])
+		_mutex.unlock()
+
+
+## Pede a thread o terreno do chunk k. Os edits vao como copia: o quadro principal segue mexendo neles.
+func _ask(k: Vector2i) -> void:
+	_serial += 1
+	_gasked[k] = _serial
+	var key: String = str(k.x) + "," + str(k.y)
+	var one: Dictionary = {}
+	var e = edits.get(key)
+	if e != null:
+		one[key] = e.duplicate()
+	_mutex.lock()
+	_gqueue.append([k, _serial, one])
+	_mutex.unlock()
+	_gsem.post()
+
+
+## Pede a thread a malha do chunk k, com um instantaneo do chunk e dos vizinhos agora.
+func _ask_mesh(k: Vector2i) -> void:
+	var cd: ChunkData = chunks.get(k)
+	if cd == null:
+		return
+	_serial += 1
+	_masked[k] = _serial
+	cd.dirty = true
+	var snap: Dictionary = _snapshot(cd)
+	_mutex.lock()
+	_mqueue.append([k, _serial, snap])
+	_mutex.unlock()
+	_msem.post()
+
+
+## Copia dos blocos do chunk e dos 8 vizinhos, para a malha ser montada sem tocar no mundo.
+func _snapshot(cd: ChunkData) -> Dictionary:
+	var nb: Dictionary = {}
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			var n: ChunkData = chunks.get(Vector2i(cd.cx + dx, cd.cz + dz))
+			if n != null:
+				nb[Vector2i(dx, dz)] = n.data.duplicate()
+	return {"cx": cd.cx, "cz": cd.cz, "max_y": cd.max_y, "data": nb[Vector2i(0, 0)], "bio": cd.bio.duplicate(), "nb": nb}
+
+
+## Entrega os terrenos que a thread terminou. Resposta de pedido que ja nao vale e descartada.
+func _collect(pcx: int, pcz: int, rd: int) -> void:
+	_mutex.lock()
+	var got: Array = _gdone.duplicate()
+	_gdone.clear()
+	_mutex.unlock()
+	for item in got:
+		var k: Vector2i = item[0]
+		if _gasked.get(k) != item[1]:
+			continue
+		_gasked.erase(k)
+		if chunks.has(k) or absi(k.x - pcx) > rd + 3 or absi(k.y - pcz) > rd + 3:
+			continue
+		chunks[k] = item[2]
+
+
+## Liga as malhas que a thread terminou. Resposta de pedido que ja nao vale e descartada.
+func _collect_meshes() -> void:
+	_mutex.lock()
+	var got: Array = _mdone.duplicate()
+	_mdone.clear()
+	_mutex.unlock()
+	for item in got:
+		var k: Vector2i = item[0]
+		if _masked.get(k) != item[1]:
+			continue
+		_masked.erase(k)
+		var cd: ChunkData = chunks.get(k)
+		if cd != null:
+			_attach(cd, item[2])
+
+
+## Tira das filas os pedidos que ja ficaram longe do jogador (terreno e malha).
+func _drop_far(pcx: int, pcz: int, rd: int) -> void:
+	_mutex.lock()
+	_gqueue = _keep_near(_gqueue, _gasked, pcx, pcz, rd + 2)
+	_mqueue = _keep_near(_mqueue, _masked, pcx, pcz, rd + 2)
+	_mutex.unlock()
+
+
+## Mantem os pedidos perto do jogador. Os que saem tambem somem do registro de pedidos validos.
+func _keep_near(queue: Array, asked: Dictionary, pcx: int, pcz: int, r: int) -> Array:
+	var keep: Array = []
+	for job in queue:
+		var k: Vector2i = job[0]
+		if absi(k.x - pcx) <= r and absi(k.y - pcz) <= r:
+			keep.append(job)
+		elif asked.get(k) == job[1]:
+			asked.erase(k)
+	return keep
+
+
+## Liga a malha pronta ao chunk: troca o no antigo pelo novo.
+func _attach(cd: ChunkData, parts: Array) -> void:
 	if cd.node != null:
 		cd.node.queue_free()
 		cd.node = null
-	var parts: Array = Mesher.build(self, cd)
 	var root := Node3D.new()
 	add_child(root)
 	_add_part(root, parts[0], mat_opaque)

@@ -84,13 +84,14 @@ static func _build_ao() -> Array:
 	return out
 
 
-## Monta a copia de blocos do chunk e da vizinhanca. Mesmos valores que world.get_block daria.
-static func _ctx(world, cd: ChunkData) -> Ctx:
+## Monta a copia de blocos do chunk e da vizinhanca a partir do instantaneo. Mesmos valores que world.get_block daria.
+static func _ctx(snap: Dictionary) -> Ctx:
 	var c := Ctx.new()
 	var CS: int = Gen.CS
 	var CH: int = Gen.CH
-	c.bx = cd.cx * CS
-	c.bz = cd.cz * CS
+	var nb: Dictionary = snap["nb"]
+	c.bx = snap["cx"] * CS
+	c.bz = snap["cz"] * CS
 	c.g.resize(PADW * PADW * CH)
 	for z in range(-PAD, CS + PAD):
 		var czo: int = floori(float(z) / float(CS))
@@ -99,14 +100,12 @@ static func _ctx(world, cd: ChunkData) -> Ctx:
 			var cxo: int = floori(float(x) / float(CS))
 			var lx: int = x - cxo * CS
 			var base: int = ((x + PAD) * PADW + (z + PAD)) * CH
-			var src: ChunkData = cd
-			if cxo != 0 or czo != 0:
-				src = world.chunks.get(Vector2i(cd.cx + cxo, cd.cz + czo))
-			if src == null:
+			var o := Vector2i(cxo, czo)
+			if not nb.has(o):
 				for y in range(CH):
 					c.g[base + y] = Blk.AIR
 				continue
-			var sd: PackedByteArray = src.data
+			var sd: PackedByteArray = nb[o]
 			var col: int = lz * CS + lx
 			for y in range(CH):
 				c.g[base + y] = sd[y * CS * CS + col]
@@ -114,8 +113,22 @@ static func _ctx(world, cd: ChunkData) -> Ctx:
 	c.sea.resize(SEA_W * SEA_W)
 	for z in range(-SEA_PAD, CS + SEA_PAD):
 		for x in range(-SEA_PAD, CS + SEA_PAD):
-			c.sea[(x + SEA_PAD) * SEA_W + (z + SEA_PAD)] = 1 if world.get_block(c.bx + x, Gen.SEA, c.bz + z) == Blk.WATER else 0
+			c.sea[(x + SEA_PAD) * SEA_W + (z + SEA_PAD)] = 1 if _block_in(snap, c.bx + x, Gen.SEA, c.bz + z) == Blk.WATER else 0
 	return c
+
+
+## Bloco em coordenada absoluta, igual a World.get_block, mas lido do instantaneo (sem tocar no mundo).
+static func _block_in(snap: Dictionary, x: int, y: int, z: int) -> int:
+	if y < 0:
+		return Blk.STONE
+	if y >= Gen.CH:
+		return Blk.AIR
+	var nb: Dictionary = snap["nb"]
+	var o := Vector2i((x >> 4) - snap["cx"], (z >> 4) - snap["cz"])
+	if not nb.has(o):
+		return Blk.AIR
+	var sd: PackedByteArray = nb[o]
+	return sd[Gen.cidx(x & 15, y, z & 15)]
 
 
 ## Bloco numa posicao local do chunk (aceita a margem). Y fora do mundo: pedra embaixo, ar em cima.
@@ -157,8 +170,9 @@ static func _wet(c: Ctx, x: int, z: int) -> float:
 	return sqrt(float(best))
 
 
-## Monta as 4 superficies do chunk: opaco, vidro, agua e algas.
-static func build(world, cd: ChunkData) -> Array:
+## Tabelas que a montagem le (anel de AO, opacidade e folhagem). Preparadas uma vez, antes das threads:
+## depois disso a montagem so le, sem escrever em nada compartilhado.
+static func prepare() -> void:
 	if face_ao.is_empty():
 		face_ao = _build_ao()
 	if _OPQ.is_empty():
@@ -167,12 +181,18 @@ static func build(world, cd: ChunkData) -> Array:
 		for i in range(256):
 			_OPQ[i] = 1 if Blk.is_opaque(i) else 0
 			_FOL[i] = 1 if Blk.is_foliage(i) else 0
-	var c: Ctx = _ctx(world, cd)
-	var bx: int = cd.cx * Gen.CS
-	var bz: int = cd.cz * Gen.CS
-	var data: PackedByteArray = cd.data
-	var bio_arr: PackedByteArray = cd.bio
-	var top: int = mini(Gen.CH - 1, cd.max_y + 1)
+
+
+## Monta as 5 superficies do chunk (opaco, vidro, agua, algas e folhagem) a partir de um instantaneo
+## (World._snapshot). Nao toca no mundo: pode rodar numa thread.
+static func build(snap: Dictionary) -> Array:
+	prepare()
+	var c: Ctx = _ctx(snap)
+	var bx: int = snap["cx"] * Gen.CS
+	var bz: int = snap["cz"] * Gen.CS
+	var data: PackedByteArray = snap["data"]
+	var bio_arr: PackedByteArray = snap["bio"]
+	var top: int = mini(Gen.CH - 1, int(snap["max_y"]) + 1)
 	var bo := Buf.new()
 	var bt := Buf.new()
 	var bw := Buf.new()
