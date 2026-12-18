@@ -38,7 +38,7 @@ const ESPECIES: Array = [
 	{"corpo": Vector3(0.42, 0.34, 0.5), "quadril": 0.17, "perna": 0.17,
 		"cabeca": Vector3(0.3, 0.3, 0.3), "cabeca_pos": Vector3(0.0, 0.5, -0.3),
 		"pescoco": Vector3.ZERO, "pescoco_pos": Vector3.ZERO,
-		"orelhas": true, "corcova": false, "manchas": false,
+		"orelhas": true, "corcova": false, "manchas": false, "salto": 0.12,
 		"cor_corpo": Color(0.6, 0.5, 0.42), "cor_cabeca": Color(0.62, 0.52, 0.44), "cor_pata": Color(0.45, 0.38, 0.32), "cor_manchas": Color(0.1, 0.08, 0.08)},
 	{"corpo": Vector3(0.7, 0.62, 1.2), "quadril": 0.6, "perna": 0.6,
 		"cabeca": Vector3(0.4, 0.42, 0.46), "cabeca_pos": Vector3(0.0, 1.55, -0.78),
@@ -48,7 +48,7 @@ const ESPECIES: Array = [
 	{"corpo": Vector3(0.36, 0.34, 0.42), "quadril": 0.2, "perna": 0.2,
 		"cabeca": Vector3(0.24, 0.26, 0.24), "cabeca_pos": Vector3(0.0, 0.62, -0.26),
 		"pescoco": Vector3.ZERO, "pescoco_pos": Vector3.ZERO,
-		"orelhas": false, "corcova": false, "manchas": false, "crista": true, "bico": true,
+		"orelhas": false, "corcova": false, "manchas": false, "crista": true, "bico": true, "salto": 0.08,
 		"cor_corpo": Color(1.0, 0.99, 0.96), "cor_cabeca": Color(1.0, 0.99, 0.96), "cor_pata": Color(0.95, 0.6, 0.2), "cor_manchas": Color(0.1, 0.08, 0.08)},
 ]
 
@@ -275,7 +275,10 @@ func _anda(i: int, dt: float) -> void:
 	var cab: Node3D = cabecas[i]
 	var alvo: float = -0.55 if espera[i] > 0.0 else 0.0
 	cab.rotation.x = lerpf(cab.rotation.x, alvo, minf(1.0, dt * 4.0))
-	nos[i].position = pos[i]
+	# coelho e galinha pulam um pouco a cada passo
+	var salto: float = float(ESPECIES[tipo[i]].get("salto", 0.0))
+	var sobe: float = absf(sin(passo[i])) * salto if espera[i] <= 0.0 else 0.0
+	nos[i].position = pos[i] + Vector3(0.0, sobe, 0.0)
 	nos[i].rotation.y = dir[i]
 
 
