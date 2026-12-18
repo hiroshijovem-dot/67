@@ -249,6 +249,9 @@ static func _pixel(t: int, x: int, y: int, r: Mulb) -> Array:
 				return _sh(_jit([48, 110, 48], r, 8), 0.8)
 			return _jit([84, 160, 70], r, 10)
 		30:
+			# folhagem de pinheiro: mesmos furos das folhas, com neve em alguns pontos
+			if _leaf_hole(x, y):
+				return [0.0, 0.0, 0.0, 0.0]
 			if r.next() < 0.12:
 				return _jit([226, 236, 242], r, 6)
 			var pc30: Array = _jit([30, 78, 66], r, 14)
