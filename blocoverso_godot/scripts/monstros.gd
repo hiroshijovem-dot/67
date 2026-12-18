@@ -145,10 +145,26 @@ func _cria(tipo: int, pe: Vector3) -> void:
 	add_child(no)
 	var m: Dictionary = Modelo.monta(no, sp)
 	if tipo == ARANHA:
-		# pernas abertas para os lados: as da esquerda para a esquerda, as da direita para a direita
+		# aranha um pouco maior, como no Minecraft
+		no.scale = Vector3.ONE * 1.3
+		# cada pata tem duas partes com joelho: a de cima sai para o lado, a de baixo desce quase na vertical
 		for pe_no in m["perna"]:
 			var lado: float = signf(pe_no.position.x)
+			var coxa: MeshInstance3D = pe_no.get_child(0)
+			coxa.scale = Vector3(1.0, 0.6, 1.0)
+			coxa.position = Vector3(0.0, -3.0 * Modelo.PX, 0.0)
 			pe_no.rotation.z = lado * 0.6
+			var joelho := Node3D.new()
+			joelho.position = Vector3(0.0, -6.0 * Modelo.PX, 0.0)
+			joelho.rotation.z = -lado * 0.9
+			pe_no.add_child(joelho)
+			var canela := MeshInstance3D.new()
+			canela.mesh = coxa.mesh
+			canela.material_override = coxa.material_override
+			canela.scale = Vector3(1.0, 0.6, 1.0)
+			canela.position = Vector3(0.0, -3.0 * Modelo.PX, 0.0)
+			joelho.add_child(canela)
+			m["malhas"].append(canela)
 	var mon: Dictionary = {
 		"no": no, "tipo": tipo, "pos": pe, "yaw": randf() * TAU,
 		"vida": VIDA[tipo], "cool": randf_range(0.3, 1.2), "hit": 0.0, "morto": -1.0,
