@@ -61,6 +61,7 @@ var pano_t: float = 0.0
 
 func _ready() -> void:
 	# o que e fixo: ambiente, HUD, efeitos; o mundo e por entrada no menu
+	Ajustes.carregar()
 	_setup_environment()
 	hl = _make_highlight()
 	add_child(hl)
@@ -79,6 +80,7 @@ func _ready() -> void:
 	menu.resume_requested.connect(_resume)
 	menu.exit_requested.connect(_leave_world)
 	menu.quit_requested.connect(_quit_game)
+	menu.ajuste_agua.connect(_on_ajuste_agua)
 	_set_hud(false)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	menu.show_main()
@@ -104,6 +106,27 @@ func _start_panorama() -> void:
 	add_child(pano)
 	pano.mat_water.set_shader_parameter("sky_color", Color(0.53, 0.77, 1.0))
 	pano_t = 0.0
+	_aplicar_agua()
+
+
+## Leva a qualidade da agua (Ajustes.agua) para os materiais do mundo e do cenario do titulo.
+func _aplicar_agua() -> void:
+	var p: Dictionary = Ajustes.agua_params()
+	var mats: Array = []
+	if world != null:
+		mats.append(world.mat_water)
+	if pano != null:
+		mats.append(pano.mat_water)
+	for m in mats:
+		m.set_shader_parameter("lod_near", p["lod_near"])
+		m.set_shader_parameter("lod_chop", p["lod_chop"])
+		m.set_shader_parameter("bubbles", p["bubbles"])
+
+
+func _on_ajuste_agua(nivel: int) -> void:
+	Ajustes.agua = nivel
+	Ajustes.salvar()
+	_aplicar_agua()
 
 
 func _stop_panorama() -> void:
@@ -144,6 +167,7 @@ func _start_world(entry: Dictionary) -> void:
 	add_child(world)
 	world.edits = _load_edits(sd)
 	world.mat_water.set_shader_parameter("sky_color", Color(0.53, 0.77, 1.0))
+	_aplicar_agua()
 	player = Player.new(world)
 	_spawn_player(3.0)
 	# gera os chunks e as malhas em volta do jogador antes do primeiro quadro (senao ele cai no vazio)

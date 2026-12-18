@@ -20,6 +20,11 @@ uniform float time = 0.0;
 uniform float wind = 0.0;
 uniform vec3 sky_color : source_color = vec3(0.53, 0.77, 1.0);
 uniform vec3 horizon_color : source_color = vec3(0.8, 0.9, 1.0);
+// qualidade (ajustada pelo jogo, ver scripts/ajustes.gd): distancia do detalhe fino,
+// distancia das marolas (0 = desligadas) e bolhas da arrebentacao (1 = ligadas)
+uniform float lod_near = 44.0;
+uniform float lod_chop = 28.0;
+uniform float bubbles = 1.0;
 
 varying vec3 w_pos;
 varying vec3 w_n;
@@ -135,9 +140,9 @@ void fragment() {
 	// LOD: o detalhe fino so existe perto da camera. VERTEX aqui esta em coordenadas de vista,
 	// entao length(VERTEX) e a distancia. Faixa mais estreita (16..44 blocos).
 	float dist = length(VERTEX);
-	float near = top ? 1.0 - smoothstep(16.0, 44.0, dist) : 0.0;
+	float near = top ? 1.0 - smoothstep(lod_near * 0.36, lod_near, dist) : 0.0;
 	// marolas: ainda mais perto (textura de agua de fio fino some antes do resto)
-	float cw = top ? 1.0 - smoothstep(12.0, 28.0, dist) : 0.0;
+	float cw = (top && lod_chop > 0.0) ? 1.0 - smoothstep(lod_chop * 0.43, lod_chop, dist) : 0.0;
 
 	// normal por pixel: sem ela, a normal interpolada entre os cantos de cada bloco faz faixas (xadrez)
 	vec3 nw = w_n;
@@ -184,7 +189,7 @@ void fragment() {
 	float surf = 1.0 - smoothstep(0.1, 0.7, COLOR.a);
 	// bolhas da arrebentacao: so no topo da zona rasa (paredes e fundo nao precisam)
 	float surf_foam = 0.0;
-	if (top && surf > 0.0) {
+	if (top && surf > 0.0 && bubbles > 0.5) {
 		float bub = fbm2(w_pos.xz * 1.4 + vec2(-time * 0.35, time * 0.18) + 0.6 * vec2(sin(time * 0.5 + w_pos.z * 0.3), 0.0));
 		surf_foam = smoothstep(0.42, 0.66, surf * (0.45 * brk + 0.75 * bub));
 	}

@@ -8,6 +8,7 @@ signal play_requested(entry: Dictionary)
 signal resume_requested
 signal exit_requested
 signal quit_requested
+signal ajuste_agua(nivel: int)
 
 const BTN_FILL := Color(0.42, 0.42, 0.42)
 const BTN_HOVER := Color(0.55, 0.55, 0.58)
@@ -34,6 +35,8 @@ var confirm: ConfirmationDialog
 var to_delete: Dictionary = {}
 var sel: Dictionary = {}
 var _root: Control
+var agua_btn: Button
+var tela_anterior: String = "main"
 
 
 func setup() -> void:
@@ -58,6 +61,7 @@ func setup() -> void:
 	screens["mundos"] = _build_worlds()
 	screens["criar"] = _build_create()
 	screens["pausa"] = _build_pause()
+	screens["opcoes"] = _build_opcoes()
 	confirm = ConfirmationDialog.new()
 	confirm.dialog_text = "Excluir este mundo? Isso não pode ser desfeito."
 	confirm.get_ok_button().text = "Excluir"
@@ -133,8 +137,9 @@ func hide_menu() -> void:
 
 
 func _show(nome: String) -> void:
-	dirt.visible = nome == "mundos" or nome == "criar"
-	dim.visible = nome != "mundos" and nome != "criar"
+	var com_terra: bool = nome == "mundos" or nome == "criar" or nome == "opcoes"
+	dirt.visible = com_terra
+	dim.visible = not com_terra
 	dim.color = Color(0, 0, 0, 0.55) if nome == "pausa" else Color(0, 0, 0, 0.18)
 	for k in screens:
 		screens[k].visible = (k == nome)
@@ -149,6 +154,7 @@ func _build_main() -> Control:
 	_add(v, _text(SPLASHES[randi() % SPLASHES.size()], 16, true, 2, YELLOW))
 	_add(v, _spacer(18))
 	_add(v, _button("Jogar", 400, func() -> void: show_worlds()))
+	_add(v, _button("Opções", 400, func() -> void: show_opcoes("main")))
 	_add(v, _button("Sair do jogo", 400, func() -> void: quit_requested.emit()))
 	_add(v, _spacer(10))
 	_add(v, _text("Blocoverso · versão Godot", 12, false, 1, Color(0.85, 0.85, 0.85)))
@@ -218,9 +224,38 @@ func _build_create() -> Control:
 func _build_pause() -> Control:
 	var v := _screen(400)
 	_add(v, _button("Voltar ao jogo", 400, func() -> void: resume_requested.emit()))
+	_add(v, _button("Opções", 400, func() -> void: show_opcoes("pausa")))
 	_add(v, _button("Salvar e sair para o título", 400, func() -> void: exit_requested.emit()))
 	_add(v, _button("Sair do jogo", 400, func() -> void: quit_requested.emit()))
 	return _root
+
+
+func _build_opcoes() -> Control:
+	var v := _screen(400)
+	_add(v, _text("Opções", 40, true, 3, TITLE_YELLOW))
+	_add(v, _spacer(12))
+	agua_btn = _button("", 400, _girar_agua)
+	_add(v, agua_btn)
+	_add(v, _text("Baixa: mais rápida · Alta: mais detalhe na água", 12, false, 1, Color(0.85, 0.85, 0.85)))
+	_add(v, _spacer(12))
+	_add(v, _button("Voltar", 400, func() -> void: _show(tela_anterior)))
+	return _root
+
+
+func show_opcoes(de: String) -> void:
+	tela_anterior = de
+	_atualizar_agua_btn()
+	_show("opcoes")
+
+
+## Passa para o proximo nivel de qualidade; quem aplica e guarda e a cena principal.
+func _girar_agua() -> void:
+	ajuste_agua.emit((Ajustes.agua + 1) % 3)
+	_atualizar_agua_btn()
+
+
+func _atualizar_agua_btn() -> void:
+	agua_btn.text = "Qualidade da água: " + Ajustes.nome_agua()
 
 
 func _create() -> void:
