@@ -117,6 +117,7 @@ static func build(world, cd: ChunkData) -> Array:
 	var bt := Buf.new()
 	var bw := Buf.new()
 	var ba := Buf.new()
+	var bl := Buf.new()
 	var lamps: Array = []
 	for li in range(data.size()):
 		if data[li] == Blk.LAMP:
@@ -150,12 +151,17 @@ static func build(world, cd: ChunkData) -> Array:
 					_algae(ba, bx, bz, x, y, z)
 					continue
 				var opaque: bool = Blk.is_opaque(id)
-				var B: Buf = bo if opaque else (bw if id == Blk.WATER else bt)
+				var foliage: bool = Blk.is_foliage(id)
+				var B: Buf = bl if foliage else (bo if opaque else (bw if id == Blk.WATER else bt))
 				for fi in range(6):
 					var nrm: Array = FACE_N[fi]
 					var nid: int = _blk(world, data, bx, bz, x + nrm[0], y + nrm[1], z + nrm[2])
 					if opaque:
-						if Blk.is_opaque(nid):
+						# so o solido comum esconde a face; folhagem nao esconde o que esta atras dos furos
+						if Blk.is_opaque(nid) and not Blk.is_foliage(nid):
+							continue
+						# folha contra folha: so o casco de fora
+						if foliage and Blk.is_foliage(nid):
 							continue
 					elif id == Blk.WATER:
 						if nid != Blk.AIR:
@@ -164,7 +170,7 @@ static func build(world, cd: ChunkData) -> Array:
 						if nid == id or Blk.is_opaque(nid):
 							continue
 					_face(world, data, bx, bz, x, y, z, id, fi, B, col_top, lamps, bio_arr, sea_type, wet, dcache)
-	return [bo, bt, bw, ba]
+	return [bo, bt, bw, ba, bl]
 
 
 static func _face(world, data: PackedByteArray, bx: int, bz: int, x: int, y: int, z: int, id: int, fi: int, B: Buf, col_top: PackedInt32Array, lamps: Array, bio_arr: PackedByteArray, sea_type: PackedByteArray, wet: Array, dcache: Array) -> void:

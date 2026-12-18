@@ -91,6 +91,13 @@ static func _sh(c: Array, k: float) -> Array:
 	return [c[0] * k, c[1] * k, c[2] * k, c[3] if c.size() > 3 else 255.0]
 
 
+## Furo da folhagem (pixel transparente). Usa ruido e nao o gerador r, para o mesmo pixel dar sempre o mesmo resultado.
+static func _leaf_hole(x: int, y: int) -> bool:
+	var clump: float = JsNoise.vnoise(x * 0.55 + 3.0, y * 0.55 + 11.0)
+	var speck: float = JsNoise.hash2(x * 7 + 1, y * 5 + 3)
+	return clump < 0.31 + 0.14 * (speck - 0.5)
+
+
 static func _grass_top(r: Mulb) -> Array:
 	var c: Array = _jit([88, 160, 58], r, 18)
 	return _sh(c, 0.78) if r.next() < 0.08 else c
@@ -144,12 +151,18 @@ static func _pixel(t: int, x: int, y: int, r: Mulb) -> Array:
 				return _jit([88, 64, 38], r, 8)
 			return _jit([168, 132, 82] if int(floorf(d)) % 2 != 0 else [140, 106, 62], r, 8)
 		7:
-			var v: float = r.next()
-			var lc: Array = _jit([50, 122, 46], r, 20)
-			if v < 0.14:
-				return _sh(lc, 0.55)
-			if v > 0.9:
-				return _sh(lc, 1.35)
+			# folhagem recortada: furos transparentes, folhas com luz na borda de cima e sombra na de baixo
+			if _leaf_hole(x, y):
+				return [0.0, 0.0, 0.0, 0.0]
+			var tone: float = JsNoise.vnoise(x * 0.5 + 40.0, y * 0.5 + 7.0)
+			var lr: float = 0.92 + 0.16 * r.next()
+			var lc: Array = [(38.0 + 46.0 * tone) * lr, (92.0 + 56.0 * tone) * lr, (36.0 + 20.0 * tone) * lr, 255.0]
+			if r.next() < 0.03:
+				lc = [136.0, 150.0, 60.0, 255.0]
+			if _leaf_hole(x, y - 1):
+				return _sh(lc, 1.22)
+			if _leaf_hole(x, y + 1):
+				return _sh(lc, 0.72)
 			return lc
 		8:
 			var row: int = y >> 2

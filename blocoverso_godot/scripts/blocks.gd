@@ -102,6 +102,11 @@ static func is_opaque(id: int) -> bool:
 	return id != AIR and id != WATER and id != GLASS and id != ALGA
 
 
+## Folhagem: continua opaca para luz e sombra, mas a textura tem furos (recorte alfa).
+static func is_foliage(id: int) -> bool:
+	return id == LEAVES
+
+
 ## Solido = bloqueia o jogador (igual ao isSolid do JS).
 static func is_solid(id: int) -> bool:
 	return id != AIR and id != WATER and id != LAVA and id != ALGA
