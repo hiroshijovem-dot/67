@@ -43,11 +43,6 @@ func collides(px: float, py: float, pz: float) -> bool:
 	return false
 
 
-## Degrau automatico: sobe 1 bloco ao andar contra uma borda baixa.
-func can_step(nx: float, nz: float) -> bool:
-	return on_ground and not fly and not in_water and not collides(nx, y + 1.0, nz)
-
-
 # ---------------------------------------------------------------- ondas (espelho do shader)
 
 static func _hash21(p: Vector2) -> float:
@@ -209,22 +204,14 @@ func _move(dt: float, wx: float, wz: float, space: bool, sprint: bool) -> int:
 	var bateu: bool = false
 	var nx: float = x + vx * dt
 	if collides(nx, y, z):
-		if can_step(nx, z):
-			y += 1.0
-			x = nx
-		else:
-			vx = 0.0
-			bateu = true
+		vx = 0.0
+		bateu = true
 	else:
 		x = nx
 	var nz2: float = z + vz * dt
 	if collides(x, y, nz2):
-		if can_step(x, nz2):
-			y += 1.0
-			z = nz2
-		else:
-			vz = 0.0
-			bateu = true
+		vz = 0.0
+		bateu = true
 	else:
 		z = nz2
 	var ny: float = y + vy * dt
