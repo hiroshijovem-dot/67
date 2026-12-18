@@ -194,6 +194,104 @@ static func is_cave(x: float, y: float, z: float) -> bool:
 	return y < 30.0 and JsNoise.n3(x * 0.028 + 200.0, y * 0.05, z * 0.028 + 200.0) > 0.7
 
 
+## Eixo de um campo de ruido: para cada i, o indice do reticulado (floor) e a fracao suavizada
+## de w = (base + i) * s + off. Mesmas contas que JsNoise.n3, para dar o mesmo resultado bit a bit.
+static func _axis(base: int, n: int, s: float, off: float, idx: PackedInt32Array, fr: PackedFloat64Array) -> void:
+	for i in range(n):
+		var w: float = float(base + i) * s + off
+		var wf: float = floor(w)
+		idx[i] = int(wf)
+		var f: float = w - wf
+		fr[i] = f * f * (3.0 - 2.0 * f)
+
+
+## Valores de um campo de ruido (o mesmo que JsNoise.n3) para x em [bx, bx+CS), y em [y0, y0+ny)
+## e z em [bz, bz+CS). Os vertices do reticulado sao calculados uma vez, cada bloco so interpola.
+## Indice do resultado: (lx * ny + yi) * CS + lz.
+static func _n3_field(bx: int, bz: int, y0: int, ny: int, sx: float, sy: float, sz: float, ox: float, oy: float, oz: float) -> PackedFloat64Array:
+	var ix := PackedInt32Array()
+	ix.resize(CS)
+	var fx := PackedFloat64Array()
+	fx.resize(CS)
+	var iy := PackedInt32Array()
+	iy.resize(ny)
+	var fy := PackedFloat64Array()
+	fy.resize(ny)
+	var iz := PackedInt32Array()
+	iz.resize(CS)
+	var fz := PackedFloat64Array()
+	fz.resize(CS)
+	_axis(bx, CS, sx, ox, ix, fx)
+	_axis(y0, ny, sy, oy, iy, fy)
+	_axis(bz, CS, sz, oz, iz, fz)
+	var x0: int = ix[0]
+	var yl: int = iy[0]
+	var z0: int = iz[0]
+	var nx: int = ix[CS - 1] - x0 + 2
+	var nyl: int = iy[ny - 1] - yl + 2
+	var nz: int = iz[CS - 1] - z0 + 2
+	var g := PackedFloat64Array()
+	g.resize(nx * nyl * nz)
+	for i in range(nx):
+		for j in range(nyl):
+			for k in range(nz):
+				g[(i * nyl + j) * nz + k] = JsNoise.hash3(x0 + i, yl + j, z0 + k)
+	var sxs: int = nyl * nz
+	var out := PackedFloat64Array()
+	out.resize(CS * ny * CS)
+	for lx in range(CS):
+		var px: int = ix[lx] - x0
+		var tx: float = fx[lx]
+		for yi in range(ny):
+			var py: int = iy[yi] - yl
+			var ty: float = fy[yi]
+			for lz in range(CS):
+				var pz: int = iz[lz] - z0
+				var tz: float = fz[lz]
+				var p: int = (px * nyl + py) * nz + pz
+				var h000: float = g[p]
+				var h100: float = g[p + sxs]
+				var h010: float = g[p + nz]
+				var h110: float = g[p + sxs + nz]
+				var h001: float = g[p + 1]
+				var h101: float = g[p + sxs + 1]
+				var h011: float = g[p + nz + 1]
+				var h111: float = g[p + sxs + nz + 1]
+				var a00: float = h000 + (h100 - h000) * tx
+				var a10: float = h010 + (h110 - h010) * tx
+				var b00: float = h001 + (h101 - h001) * tx
+				var b10: float = h011 + (h111 - h011) * tx
+				var ya: float = a00 + (a10 - a00) * ty
+				var yb: float = b00 + (b10 - b00) * ty
+				out[(lx * ny + yi) * CS + lz] = ya + (yb - ya) * tz
+	return out
+
+
+## Cavernas do chunk: flags iguais a is_cave(bx + lx, y, bz + lz) para y em [3, ytop].
+## Indexados por cidx(lx, y, lz). Fora desse intervalo ficam 0 (nao sao lidos).
+static func _cave_flags(bx: int, bz: int, ytop: int) -> PackedByteArray:
+	var flags := PackedByteArray()
+	flags.resize(CS * CH * CS)
+	var ny: int = ytop - 2
+	if ny <= 0:
+		return flags
+	var va: PackedFloat64Array = _n3_field(bx, bz, 3, ny, 0.04, 0.065, 0.04, 0.0, 0.0, 0.0)
+	var vb: PackedFloat64Array = _n3_field(bx, bz, 3, ny, 0.04, 0.065, 0.04, 57.3, 31.7, 91.1)
+	var vc: PackedFloat64Array = _n3_field(bx, bz, 3, ny, 0.028, 0.05, 0.028, 200.0, 0.0, 200.0)
+	for lx in range(CS):
+		for yi in range(ny):
+			var y: int = 3 + yi
+			for lz in range(CS):
+				var i: int = (lx * ny + yi) * CS + lz
+				var a: float = va[i] - 0.5
+				var b: float = vb[i] - 0.5
+				var cave: bool = a * a + b * b < 0.0045
+				if not cave and y < 30:
+					cave = vc[i] > 0.7
+				flags[cidx(lx, y, lz)] = 1 if cave else 0
+	return flags
+
+
 static func ore_at(x: int, y: int, z: int) -> int:
 	var cx: int = floori(float(x) / ORE_CELL)
 	var cy: int = floori(float(y) / ORE_CELL)
@@ -551,9 +649,19 @@ static func gen_chunk(cx: int, cz: int, edits: Dictionary) -> ChunkData:
 	var bz: int = cz * CS
 	var bio_arr := PackedByteArray()
 	bio_arr.resize(CS * CS)
+	# alturas primeiro: o teto das cavernas do chunk depende da coluna mais alta
+	var hcol := PackedInt32Array()
+	hcol.resize(CS * CS)
+	var hmax: int = 0
 	for z in range(CS):
 		for x in range(CS):
-			var h: int = height_at(bx + x, bz + z)
+			var hh: int = height_at(bx + x, bz + z)
+			hcol[z * CS + x] = hh
+			hmax = maxi(hmax, hh)
+	var cave: PackedByteArray = _cave_flags(bx, bz, hmax - 3)
+	for z in range(CS):
+		for x in range(CS):
+			var h: int = hcol[z * CS + x]
 			var bio: int = biome_at(bx + x, bz + z)
 			bio_arr[z * CS + x] = bio
 			var top: int = surface_block(h, bio)
@@ -565,7 +673,7 @@ static func gen_chunk(cx: int, cz: int, edits: Dictionary) -> ChunkData:
 					id = Blk.SAND if top == Blk.SAND else (Blk.DIRT if top == Blk.GRASS else Blk.STONE)
 				data[cidx(x, y, z)] = id
 			for y in range(3, h - 3 + 1):
-				if is_cave(bx + x, y, bz + z):
+				if cave[cidx(x, y, z)] == 1:
 					data[cidx(x, y, z)] = Blk.LAVA if y <= LAVA_Y else Blk.AIR
 			for y in range(3, mini(60, h - 4) + 1):
 				var i: int = cidx(x, y, z)
