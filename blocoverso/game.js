@@ -4,7 +4,7 @@
 // ---------------------------------------------------------------- constantes
 const CS = 16, CH = 64, SEA = 22;
 const AIR = 0, GRASS = 1, DIRT = 2, STONE = 3, SAND = 4, LOG = 5, LEAVES = 6,
-      PLANKS = 7, WATER = 8, BRICK = 9, SNOW = 10, GLASS = 11, LAVA = 12, SANDW = 13;
+      PLANKS = 7, WATER = 8, BRICK = 9, SNOW = 10, GLASS = 11, LAVA = 12, SANDW = 13, LAMP = 14, MOONDUST = 15, MOONROCK = 16;
 
 // tiles do atlas: 0 grama-topo 1 grama-lado 2 terra 3 pedra 4 areia 5 tronco-lado
 // 6 tronco-topo 7 folhas 8 tabuas 9 agua 10 tijolo 11 neve-topo 12 neve-lado 13 vidro
@@ -23,8 +23,11 @@ const BLOCKS = {
   [GLASS]:  { name: 'Vidro',   tiles: [13, 13, 13] },
   [LAVA]:   { name: 'Lava',    tiles: [14, 14, 14] },
   [SANDW]:  { name: 'Areia molhada', tiles: [15, 15, 15] },
+  [LAMP]:   { name: 'Lanterna', tiles: [16, 16, 16] },
+  [MOONDUST]: { name: 'Pó lunar', tiles: [17, 17, 17] },
+  [MOONROCK]: { name: 'Rocha lunar', tiles: [18, 18, 18] },
 };
-const HOTBAR = [GRASS, DIRT, STONE, SAND, LOG, PLANKS, BRICK, GLASS, LEAVES];
+const HOTBAR = [GRASS, DIRT, STONE, SAND, LOG, PLANKS, BRICK, GLASS, LEAVES, LAMP];
 const isOpaque = id => id !== AIR && id !== WATER && id !== GLASS;
 const isSolid = id => id !== AIR && id !== WATER && id !== LAVA;
 
@@ -33,7 +36,13 @@ const SAVE_KEY = 'blocoverso-v2';
 let save = null;
 try { save = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); } catch (e) { save = null; }
 let SEED = (save && save.seed) || (Math.random() * 1e9 | 0);
-let edits = (save && save.edits) || {};
+let DIM = save && save.dim === 'moon' ? 'moon' : 'earth';
+const dimEdits = {
+  earth: (save && ((save.dimEdits && save.dimEdits.earth) || save.edits)) || {},
+  moon: (save && save.dimEdits && save.dimEdits.moon) || {},
+};
+let edits = dimEdits[DIM];
+const dimPos = (save && save.dimPos) || {};
 let saveDirty = false;
 
 // ---------------------------------------------------------------- ruido
@@ -75,6 +84,21 @@ function isCave(x, y, z) {
   return y < 30 && n3(x * 0.028 + 200, y * 0.05, z * 0.028 + 200) > 0.7;
 }
 const LAVA_Y = 7;
+function riverX(z) { return 110 * fbm(z / 150 + 400, 3.7, 2); }
+function moonH(x, z) {
+  let h = 30 + fbm(x / 60 + 900, z / 60 + 900, 4) * 5 + fbm(x / 14 + 40, z / 14 + 40, 2) * 1.5;
+  const cs = 36, ci = Math.floor(x / cs), cj = Math.floor(z / cs);
+  for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+    const i = ci + a, j = cj + b;
+    if (hash2(i * 73 + 5, j * 91 + 17) > 0.55) continue;
+    const rr = 4 + hash2(i * 3 + 1, j * 5 + 9) * 7;
+    const px = (i + hash2(i * 7 + 2, j * 3 + 1)) * cs, pz = (j + hash2(i * 5 + 3, j * 11 + 4)) * cs;
+    const d = Math.hypot(x - px, z - pz);
+    if (d < rr) h -= (1 - (d / rr) * (d / rr)) * 5;
+    else if (d < rr * 1.25) h += (1 - (d - rr) / (rr * 0.25)) * 1.2;
+  }
+  return Math.max(6, Math.min(CH - 8, Math.floor(h)));
+}
 function heightAt(x, z) {
   const c = fbm(x / 150, z / 150, 3);
   let h = 28 + c * 16;
@@ -86,6 +110,8 @@ function heightAt(x, z) {
   if (d > -4 && d < 5) h = SEA + 0.5 + d * 0.4;
   else if (d >= 5) h = SEA + 0.5 + 2 + (d - 5);
   else h = SEA + 0.5 - 1.6 + (d + 4);
+  const rd = Math.abs(x - riverX(z));
+  if (rd < 9) { const t = Math.max(0, Math.min(1, (rd - 3.5) / 5)); h = (SEA - 3) + (h - (SEA - 3)) * t; }
   return Math.max(3, Math.min(CH - 4, Math.floor(h)));
 }
 function treeAt(x, z) { return hash2(x * 7 + 13, z * 7 + 91) < 0.0085; }
@@ -98,7 +124,7 @@ function surfaceBlock(h) {
 }
 
 // ---------------------------------------------------------------- atlas de texturas (pixel art gerada)
-const TILE = 16, ACOLS = 8, AROWS = 2;
+const TILE = 16, ACOLS = 8, AROWS = 3;
 const atlas = document.createElement('canvas');
 atlas.width = TILE * ACOLS; atlas.height = TILE * AROWS;
 const actx = atlas.getContext('2d');
@@ -176,6 +202,18 @@ const sh = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
     if (b > 1.5) return jit([120, 32, 10], r, 10);
     if (b < -1.2) return jit([255, 214, 70], r, 14);
     return jit([238, 108, 22], r, 22);
+  });
+  paint(16, (x, y, r) => {
+    const edge = x === 0 || y === 0 || x === 15 || y === 15;
+    if (edge) return [120, 92, 40];
+    if (Math.abs(x - 7.5) < 3 && Math.abs(y - 7.5) < 3) return jit([255, 250, 214], r, 6);
+    return jit([255, 200, 100], r, 12);
+  });
+  paint(17, (x, y, r) => { const c = jit([156, 156, 162], r, 10); return r() < 0.05 ? [215, 215, 222] : c; });
+  paint(18, (x, y, r) => {
+    const blob = Math.sin(x * 1.3 + y * 0.8) + Math.cos(y * 1.7 - x * 0.5);
+    const c = jit([112, 112, 120], r, 12);
+    return blob > 1.2 ? sh(c, 0.78) : (blob < -1.1 ? sh(c, 1.18) : c);
   });
   paint(13, (x, y, r) => {
     const e = x === 0 || y === 0 || x === 15 || y === 15;
@@ -279,6 +317,8 @@ const starGeo = new THREE.BufferGeometry();
 }
 const starMat = new THREE.PointsMaterial({ color: 0xffffff, size: 2, sizeAttenuation: false, fog: false, transparent: true, opacity: 0, depthWrite: false });
 const stars = new THREE.Points(starGeo, starMat); stars.renderOrder = -9; sky.add(stars);
+const skyEarth = new THREE.Mesh(new THREE.SphereGeometry(34, 32, 24), new THREE.MeshBasicMaterial({ map: planetTexture('earth'), fog: false, depthWrite: false }));
+skyEarth.renderOrder = -10; skyEarth.visible = false; sky.add(skyEarth);
 
 // destaque do bloco mirado
 const hl = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.004, 1.004, 1.004)),
@@ -292,6 +332,7 @@ const key = (cx, cz) => cx + ',' + cz;
 const cidx = (x, y, z) => (y * CS + z) * CS + x;
 
 function genChunk(cx, cz) {
+  if (DIM === 'moon') return genMoonChunk(cx, cz);
   const data = new Uint8Array(CS * CH * CS);
   const bx = cx * CS, bz = cz * CS;
   let maxY = 0;
@@ -350,7 +391,135 @@ function genChunk(cx, cz) {
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (let k = 1; k <= 4; k++) set(px + dx * k, py + yoff[k - 1], pz + dz * k, LEAVES, false);
     for (const [dx, dz] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) { set(px + dx, py, pz + dz, LEAVES, false); set(px + dx * 2, py - 1, pz + dz * 2, LEAVES, false); }
   }
+  maxY = Math.max(maxY, placeFavelas(data, bx, bz), placeBridges(data, bx, bz));
   // edicoes do jogador
+  const e = edits[key(cx, cz)];
+  if (e) for (const k in e) { const i = +k; data[i] = e[k]; const y = Math.floor(i / (CS * CS)); if (e[k] && y > maxY) maxY = y; }
+  const ch = { cx, cz, data, maxY, mesh: null, tmesh: null, wmesh: null, meshed: false };
+  chunks.set(key(cx, cz), ch);
+  return ch;
+}
+
+// ---------------------------------------------------------------- favelas, pontes e lua
+const FAV = 40, FSLOT = 10, BR_STEP = 120, BR_OFF = 60, DECK = SEA + 1;
+const favCache = new Map(), bridgeCache = new Map();
+function favelaHouses(cx, cz) {
+  const list = [];
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+    if (hash2(cx * 131 + i * 17 + 3, cz * 97 + j * 29 + 5) < 0.42) continue;
+    const ox = cx * FAV + i * FSLOT + 1 + Math.floor(hash2(cx * 7 + i * 3, cz * 11 + j) * 3);
+    const oz = cz * FAV + j * FSLOT + 1 + Math.floor(hash2(cx * 5 + j, cz * 13 + i * 7) * 3);
+    const w = 4 + Math.floor(hash2(ox + 1, oz * 3) * 3), d = 4 + Math.floor(hash2(ox * 5, oz + 2) * 3);
+    let hmin = 999, hmax = -999;
+    for (const [px, pz] of [[ox, oz], [ox + w - 1, oz], [ox, oz + d - 1], [ox + w - 1, oz + d - 1], [ox + (w >> 1), oz + (d >> 1)]]) {
+      const h = heightAt(px, pz); hmin = Math.min(hmin, h); hmax = Math.max(hmax, h);
+    }
+    if (hmin < SEA + 2) continue;
+    const pick = hash2(ox * 3 + 1, oz * 5 + 2);
+    list.push({
+      ox, oz, w, d, base: hmax, H: hash2(ox + 9, oz + 4) > 0.6 ? 5 : 3,
+      wall: pick < 0.4 ? PLANKS : (pick < 0.75 ? BRICK : STONE),
+      roof: pick < 0.4 ? BRICK : PLANKS, door: Math.floor(hash2(ox + 5, oz + 7) * 4),
+    });
+  }
+  return list;
+}
+function favelaCell(cx, cz) {
+  const k = cx + ',' + cz;
+  if (favCache.has(k)) return favCache.get(k);
+  let out = [];
+  if (hash2(cx * 37 + 11, cz * 53 + 7) < 0.62) {
+    const x = cx * FAV + FAV / 2, z = cz * FAV + FAV / 2;
+    const h = heightAt(x, z);
+    let near = false;
+    for (let a = 0; a < 8 && !near; a++) {
+      const ca = Math.cos(a * Math.PI / 4), sa = Math.sin(a * Math.PI / 4);
+      for (let dd = 4; dd <= 22; dd += 3) if (heightAt(Math.round(x + ca * dd), Math.round(z + sa * dd)) < SEA) { near = true; break; }
+    }
+    if (near && h >= SEA + 3 && h <= SEA + 14) out = favelaHouses(cx, cz);
+  }
+  favCache.set(k, out);
+  return out;
+}
+function placeFavelas(data, bx, bz) {
+  let maxTop = 0;
+  const put = (lx, y, lz, id) => {
+    if (lx < 0 || lx >= CS || lz < 0 || lz >= CS || y < 0 || y >= CH) return;
+    data[cidx(lx, y, lz)] = id;
+  };
+  for (let cz = Math.floor((bz - FAV) / FAV); cz <= Math.floor((bz + CS + FAV) / FAV); cz++)
+    for (let cx = Math.floor((bx - FAV) / FAV); cx <= Math.floor((bx + CS + FAV) / FAV); cx++) {
+      for (const hs of favelaCell(cx, cz)) {
+        if (hs.ox + hs.w <= bx || hs.ox >= bx + CS || hs.oz + hs.d <= bz || hs.oz >= bz + CS) continue;
+        const top = hs.base + hs.H;
+        for (let dz = 0; dz < hs.d; dz++) for (let dx = 0; dx < hs.w; dx++) {
+          const gx = hs.ox + dx, gz = hs.oz + dz, lx = gx - bx, lz = gz - bz;
+          if (lx < 0 || lx >= CS || lz < 0 || lz >= CS) continue;
+          const ht = heightAt(gx, gz);
+          const perim = dx === 0 || dz === 0 || dx === hs.w - 1 || dz === hs.d - 1;
+          const corner = (dx === 0 || dx === hs.w - 1) && (dz === 0 || dz === hs.d - 1);
+          for (let y = hs.base + 1; y <= Math.max(ht, top + 1); y++) put(lx, y, lz, AIR);
+          for (let y = ht + 1; y <= hs.base; y++) put(lx, y, lz, STONE);
+          for (let rel = 1; rel <= hs.H; rel++) {
+            let id = AIR;
+            if (perim) {
+              id = hs.wall;
+              if (rel === 2 && !corner && (dx + dz) % 2 === 1) id = AIR;
+              if (dz === 0 && dx === 1 + (hs.door % Math.max(1, hs.w - 2)) && rel <= 2) id = AIR;
+            } else if (rel === hs.H && dx === 1 && dz === 1) id = LAMP;
+            else if (rel === hs.H && hs.w >= 6 && dx === hs.w - 2 && dz === hs.d - 2) id = LAMP;
+            put(lx, hs.base + rel, lz, id);
+          }
+          put(lx, top + 1, lz, hs.roof);
+          maxTop = Math.max(maxTop, top + 1);
+        }
+      }
+    }
+  return maxTop;
+}
+function riverBridge(bzN) {
+  if (bridgeCache.has(bzN)) return bridgeCache.get(bzN);
+  const rx = Math.round(riverX(bzN));
+  const ok = hash2(bzN * 3 + 1, 9) < 0.8 && heightAt(rx, bzN) < SEA;
+  const v = ok ? { rx } : null;
+  bridgeCache.set(bzN, v);
+  return v;
+}
+// ponte de madeira: tabuleiro sobre o rio e rampas nas margens (degraus de 1 bloco)
+function placeBridges(data, bx, bz) {
+  let used = 0;
+  for (let lz = 0; lz < CS; lz++) for (let lx = 0; lx < CS; lx++) {
+    const gx = bx + lx, gz = bz + lz;
+    const bzN = Math.round((gz - BR_OFF) / BR_STEP) * BR_STEP + BR_OFF;
+    if (Math.abs(gz - bzN) > 1) continue;
+    const info = riverBridge(bzN);
+    if (!info) continue;
+    const dxr = Math.abs(gx - info.rx);
+    if (dxr > 12) continue;
+    let T = DECK;
+    if (dxr >= 9) {
+      T = DECK + (dxr - 9);
+      const ht = heightAt(gx, gz);
+      for (let y = T + 1; y <= Math.max(ht, T + 1); y++) data[cidx(lx, y, lz)] = AIR;
+      for (let y = ht + 1; y < T; y++) data[cidx(lx, y, lz)] = STONE;
+    }
+    data[cidx(lx, T, lz)] = PLANKS;
+    used = Math.max(used, T);
+    if (dxr === 6 && gz !== bzN) {
+      for (let y = SEA - 2; y < DECK; y++) { const i = cidx(lx, y, lz); if (data[i] === AIR || data[i] === WATER) data[i] = LOG; }
+    }
+  }
+  return used;
+}
+function genMoonChunk(cx, cz) {
+  const data = new Uint8Array(CS * CH * CS);
+  const bx = cx * CS, bz = cz * CS;
+  let maxY = 0;
+  for (let z = 0; z < CS; z++) for (let x = 0; x < CS; x++) {
+    const h = moonH(bx + x, bz + z);
+    for (let y = 0; y <= h; y++) data[cidx(x, y, z)] = y === h ? MOONDUST : MOONROCK;
+    maxY = Math.max(maxY, h);
+  }
   const e = edits[key(cx, cz)];
   if (e) for (const k in e) { const i = +k; data[i] = e[k]; const y = Math.floor(i / (CS * CS)); if (e[k] && y > maxY) maxY = y; }
   const ch = { cx, cz, data, maxY, mesh: null, tmesh: null, wmesh: null, meshed: false };
@@ -405,6 +574,22 @@ function buildMesh(ch) {
     return getBlock(bx + x, y, bz + z);
   };
   const top = Math.min(CH - 1, ch.maxY + 1);
+  const lamps = [];
+  for (let li = 0; li < data.length; li++) if (data[li] === LAMP) lamps.push([li % CS, Math.floor(li / (CS * CS)), Math.floor((li % (CS * CS)) / CS)]);
+  const wetCache = new Map();
+  const wetOf = (x, z) => {
+    const k = z * CS + x;
+    let v = wetCache.get(k);
+    if (v === undefined) {
+      let best = 49;
+      for (let dz = -6; dz <= 6; dz++) for (let dx = -6; dx <= 6; dx++) {
+        const d2 = dx * dx + dz * dz;
+        if (d2 < best && getBlock(bx + x + dx, SEA, bz + z + dz) === WATER) best = d2;
+      }
+      v = Math.sqrt(best); wetCache.set(k, v);
+    }
+    return v;
+  };
   // altura da cobertura de cada coluna: o que fica abaixo dela recebe menos luz do ceu
   const colTop = new Int16Array(CS * CS);
   for (let z = 0; z < CS; z++) for (let x = 0; x < CS; x++) {
@@ -427,12 +612,16 @@ function buildMesh(ch) {
       const eps = 0.0008;
       const base = B.p.length / 3;
       const aoArr = [0, 0, 0, 0];
-      let sky = 1, glow = 0;
+      let sky = 1, glow = 0, lamp = 0;
       if (opaque && id !== LAVA) {
         const fy = y + f.n[1];
         const fx = Math.max(0, Math.min(15, x + f.n[0])), fz = Math.max(0, Math.min(15, z + f.n[2]));
         const ct = colTop[fz * CS + fx];
         if (fy < ct) sky = Math.max(0.22, 1 - (ct - fy) * 0.16);
+        for (const L of lamps) {
+          const dl = Math.hypot(L[0] - (x + f.n[0]), L[1] - (y + f.n[1]), L[2] - (z + f.n[2]));
+          if (dl < 3.5) lamp = Math.max(lamp, 1 - dl / 3.5);
+        }
         if (y <= 12) {
           const ox = x + f.n[0], oy = y + f.n[1], oz = z + f.n[2];
           for (let dy = -2; dy <= 2; dy++) for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
@@ -470,9 +659,15 @@ function buildMesh(ch) {
           B.c.push((0.66 - 0.36 * dd) * sh2, (1.04 - 0.52 * dd) * sh2, (0.98 - 0.08 * dd) * sh2);
           B.f.push(foam);
         } else if (id === LAVA) B.c.push(1.3, 1.2, 1.1);
+        else if (id === LAMP) B.c.push(1.25, 1.12, 0.8);
         else {
           const c = f.sh * AOB[ao];
-          B.c.push(c * sky + glow * 0.9, c * sky + glow * 0.38, c * sky + glow * 0.08);
+          let tr = 1, tg = 1, tb = 1;
+          if (id === SAND || id === SANDW) {
+            const t = Math.min(1, wetOf(x, z) / 6), sm = t * t * (3 - 2 * t);
+            tr = 0.42 + 0.61 * sm; tg = 0.38 + 0.62 * sm; tb = 0.32 + 0.5 * sm;
+          }
+          B.c.push(c * sky * tr + glow * 0.9 + lamp * 1.0, c * sky * tg + glow * 0.38 + lamp * 0.85, c * sky * tb + glow * 0.08 + lamp * 0.45);
         }
       }
       if (aoArr[0] + aoArr[3] > aoArr[1] + aoArr[2]) B.i.push(base, base + 1, base + 3, base, base + 3, base + 2);
@@ -629,7 +824,9 @@ const keys = {};
 let lastSpace = 0;
 function physics(dt) {
   const p = player;
+  const wasIn = p.inWater;
   p.inWater = getBlock(Math.floor(p.x), Math.floor(p.y + 0.5), Math.floor(p.z)) === WATER;
+  if (!wasIn && p.inWater && !p.fly && p.vy < -1.2) splash(p.x, p.y, p.z, -p.vy);
   let fx = 0, fz = 0;
   if (keys.KeyW || keys.ArrowUp && !fallback) fz -= 1;
   if (keys.KeyS) fz += 1;
@@ -652,9 +849,9 @@ function physics(dt) {
     if (keys.Space) p.vy += 22 * dt;
     p.vy = Math.max(-3, Math.min(3.2, p.vy));
   } else {
-    p.vy -= 28 * dt;
+    p.vy -= (DIM === 'moon' ? 6 : 28) * dt;
     if (p.vy < -40) p.vy = -40;
-    if (keys.Space && p.onGround) { p.vy = 8.6; p.onGround = false; }
+    if (keys.Space && p.onGround) { p.vy = DIM === 'moon' ? 9.5 : 8.6; p.onGround = false; }
   }
   let nx = p.x + p.vx * dt;
   if (collides(nx, p.y, p.z)) p.vx = 0; else p.x = nx;
@@ -677,6 +874,7 @@ function burn() {
   sfx('break');
 }
 function respawn() {
+  if (DIM === 'moon') { player.x = 8.5; player.z = 8.5; player.y = moonH(8, 8) + 3; player.vx = player.vy = player.vz = 0; return; }
   const s = findSpawn();
   player.x = s[0] + 0.5; player.z = s[2] + 0.5; player.y = s[1] + 3; player.vx = player.vy = player.vz = 0;
   if (s[3] !== undefined) { player.yaw = s[3]; player.pitch = -0.12; }
@@ -732,7 +930,14 @@ function sfx(kind) {
     actx2 = actx2 || new (window.AudioContext || window.webkitAudioContext)();
     const t = actx2.currentTime, g = actx2.createGain();
     g.connect(actx2.destination);
-    if (kind === 'break') {
+    if (kind === 'splash') {
+      const len = Math.floor(actx2.sampleRate * 0.4), buf = actx2.createBuffer(1, len, actx2.sampleRate), d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2);
+      const s = actx2.createBufferSource(), f = actx2.createBiquadFilter();
+      f.type = 'highpass'; f.frequency.value = 900;
+      s.buffer = buf; s.connect(f); f.connect(g);
+      g.gain.setValueAtTime(0.28, t); s.start(t);
+    } else if (kind === 'break') {
       const len = Math.floor(actx2.sampleRate * 0.13), buf = actx2.createBuffer(1, len, actx2.sampleRate), d = buf.getChannelData(0);
       for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
       const s = actx2.createBufferSource(), f = actx2.createBiquadFilter();
@@ -746,6 +951,40 @@ function sfx(kind) {
       o.start(t); o.stop(t + 0.13);
     }
   } catch (e) { /* sem audio */ }
+}
+
+// ---------------------------------------------------------------- respingos
+const rings = [];
+const dropGeo = new THREE.BoxGeometry(0.09, 0.09, 0.09), ringGeo = new THREE.RingGeometry(0.25, 0.36, 28);
+const dropMat = new THREE.MeshBasicMaterial({ color: 0xe8f8ff });
+function splash(x, y, z, strength) {
+  let by = Math.floor(y + 0.5);
+  while (by < CH - 2 && getBlock(Math.floor(x), by + 1, Math.floor(z)) === WATER) by++;
+  const sy = by + 0.92, s = Math.min(strength, 30);
+  const n = Math.min(30, 10 + Math.floor(s * 1.2));
+  for (let i = 0; i < n; i++) {
+    const m = new THREE.Mesh(dropGeo, dropMat);
+    m.position.set(x + (Math.random() - 0.5) * 0.6, sy, z + (Math.random() - 0.5) * 0.6);
+    scene.add(m);
+    const a = Math.random() * Math.PI * 2, sp = (0.6 + Math.random() * 1.6) * (0.4 + s * 0.08);
+    particles.push({ m, vx: Math.cos(a) * sp, vy: 1.5 + Math.random() * (1 + s * 0.35), vz: Math.sin(a) * sp, life: 0.9 });
+  }
+  const rm = new THREE.MeshBasicMaterial({ color: 0xd6f4ff, transparent: true, opacity: 0.85, depthWrite: false });
+  const ring = new THREE.Mesh(ringGeo, rm);
+  ring.rotation.x = -Math.PI / 2; ring.position.set(x, sy + 0.02, z);
+  scene.add(ring);
+  rings.push({ m: ring, life: 0, max: 0.7 + Math.min(0.5, s * 0.03) });
+  sfx('splash');
+}
+function updateRings(dt) {
+  for (let i = rings.length - 1; i >= 0; i--) {
+    const r = rings[i];
+    r.life += dt;
+    const t = r.life / r.max;
+    if (t >= 1) { scene.remove(r.m); r.m.material.dispose(); rings.splice(i, 1); continue; }
+    r.m.scale.setScalar(0.6 + t * 4);
+    r.m.material.opacity = 0.85 * (1 - t);
+  }
 }
 
 // ---------------------------------------------------------------- interface (hotbar)
@@ -815,7 +1054,9 @@ document.addEventListener('pointerlockchange', () => {
 });
 document.addEventListener('pointerlockerror', () => { fallback = true; });
 document.getElementById('newworld').addEventListener('click', () => {
-  SEED = (Math.random() * 1e9 | 0); edits = {};
+  SEED = (Math.random() * 1e9 | 0); dimEdits.earth = edits = {}; dimPos.earth = null; favCache.clear(); bridgeCache.clear();
+  if (DIM !== 'earth') { DIM = 'earth'; ascent = 0; }
+  applyDimUI();
   for (const ch of Array.from(chunks.values())) disposeChunk(ch);
   clearMobs();
   lastPcx = 1e9; saveDirty = true;
@@ -839,7 +1080,8 @@ document.addEventListener('keydown', e => {
   }
   if (e.code === 'KeyF') { player.fly = !player.fly; player.vy = 0; }
   if (e.code === 'KeyM') { settings.sound = muted; applySettings(true); }
-  if (e.code.startsWith('Digit')) { const n = +e.code.slice(5); if (n >= 1 && n <= 9) selectSlot(n - 1); }
+  if (e.code === 'KeyB' && DIM === 'moon') { switchDim('earth'); nameEl.textContent = 'De volta à Terra!'; nameEl.style.opacity = 1; nameTimer = 2.4; }
+  if (e.code.startsWith('Digit')) { const n = +e.code.slice(5); if (n >= 0 && n <= 9) selectSlot(n === 0 ? 9 : n - 1); }
 });
 document.addEventListener('keyup', e => { keys[e.code] = false; });
 window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
@@ -874,6 +1116,7 @@ const TIPS = [
   'Segure o clique para quebrar ou construir sem parar.',
   'Os Sombrinhos só vivem no escuro das cavernas.',
 ];
+byId('menuearth').addEventListener('click', () => { switchDim('earth'); startPlay(); });
 let hasPlayed = !!save;
 function updateMenu() {
   let n = 0; for (const k in edits) n += Object.keys(edits[k]).length;
@@ -881,6 +1124,7 @@ function updateMenu() {
   byId('play').textContent = hasPlayed ? '▶ Continuar' : '▶ Jogar';
   byId('menutitle').textContent = hasPlayed ? 'Pausado' : 'Bem-vindo';
   byId('tip').textContent = 'Dica: ' + TIPS[Math.floor(Math.random() * TIPS.length)];
+  byId('menuearth').style.display = DIM === 'moon' ? 'inline-block' : 'none';
 }
 function look(dx, dy) {
   player.yaw -= dx * LOOK;
@@ -958,7 +1202,20 @@ function setFog() {
   scene.fog.near = underwater ? 0.5 : far * 0.55;
   scene.fog.far = underwater ? 22 : far * 0.98;
 }
+function updateMoonSky() {
+  sky.position.copy(camera.position);
+  skyCol.setRGB(0, 0, 0.012);
+  scene.background.copy(skyCol); scene.fog.color.copy(skyCol);
+  ambient.intensity = 0.5; ambient.color.setRGB(0.75, 0.8, 1);
+  sunLight.position.copy(sunDir); sunLight.intensity = 1.05; sunLight.color.set(0xffffff);
+  sunMesh.visible = true; sunMesh.position.copy(sunDir).multiplyScalar(300); sunMesh.lookAt(camera.position);
+  moonMesh.visible = false;
+  skyEarth.visible = true; skyEarth.position.set(-0.35, 0.5, -0.8).normalize().multiplyScalar(300);
+  starMat.opacity = 0.9; stars.rotation.z = timeOfDay * Math.PI * 2;
+}
 function updateSky(dt) {
+  if (DIM === 'moon') { updateMoonSky(); return; }
+  skyEarth.visible = false;
   if (!ETERNAL_DAY) timeOfDay = (timeOfDay + dt / DAY_LEN) % 1;
   const a = timeOfDay * Math.PI * 2;
   sunDir.set(Math.cos(a) * 0.35, Math.sin(a), Math.cos(a) * 0.93).normalize();
@@ -991,10 +1248,8 @@ function updateSky(dt) {
 function saveNow() {
   if (!saveDirty) return;
   try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify({
-      seed: SEED, edits, t: timeOfDay,
-      player: { x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch },
-    }));
+    dimPos[DIM] = { x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch };
+    localStorage.setItem(SAVE_KEY, JSON.stringify({ seed: SEED, dim: DIM, dimEdits, dimPos, t: timeOfDay }));
     saveDirty = false;
   } catch (e) { /* armazenamento indisponivel */ }
 }
@@ -1146,6 +1401,7 @@ function caveSpawn() {
 function isNight() { return sunDir.y < 0.02; }
 let spawnTimer = 0;
 function trySpawn() {
+  if (DIM !== 'earth') return;
   if (Math.random() < 0.5 && caveSpawn()) return;
   const night = isNight();
   const count = t => mobs.filter(m => m.type === t).length;
@@ -1155,8 +1411,18 @@ function trySpawn() {
     const a = Math.random() * Math.PI * 2, d = 14 + Math.random() * 26;
     const x = Math.floor(player.x + Math.cos(a) * d), z = Math.floor(player.z + Math.sin(a) * d);
     // peixes: colunas d'agua com pelo menos 3 blocos de fundo
-    if (fish < 9 && getBlock(x, SEA, z) === WATER && getBlock(x, SEA - 2, z) === WATER && getBlock(x, SEA - 1, z) === WATER) {
-      addMob('peixinho', x + 0.5, SEA - 1 - Math.random(), z + 0.5); return;
+    if (fish < 24 && getBlock(x, SEA, z) === WATER && getBlock(x, SEA - 2, z) === WATER && getBlock(x, SEA - 1, z) === WATER) {
+      const sc = { x: x + 0.5, z: z + 0.5, h: Math.random() * 6.28, depth: SEA - 1.2 - Math.random() * 1.2 };
+      const n = 3 + Math.floor(Math.random() * 3);
+      let first = true;
+      for (let k = 0; k < n; k++) {
+        const fx = x + Math.floor((Math.random() - 0.5) * 6), fz = z + Math.floor((Math.random() - 0.5) * 6);
+        if (getBlock(fx, SEA, fz) !== WATER || getBlock(fx, SEA - 1, fz) !== WATER) continue;
+        addMob('peixinho', fx + 0.5, sc.depth, fz + 0.5);
+        const m = mobs[mobs.length - 1];
+        m.sc = sc; m.leader = first; first = false;
+      }
+      return;
     }
     const g = groundAt(x, z);
     if (!g || g.id === LEAVES) continue;
@@ -1240,17 +1506,28 @@ function updateMob(m, dt) {
 }
 // peixinho: nada dentro d'agua e vira quando encontra a margem
 function updateFish(m, dt, dxp, dzp) {
+  const sc = m.sc || (m.sc = { x: m.x, z: m.z, h: Math.random() * 6.28, depth: m.y });
   const scared = m.panic > 0 && Math.hypot(dxp, dzp) < 8;
-  if (m.t <= 0) { m.heading = Math.random() * 6.28; m.t = 1.2 + Math.random() * 2.5; m.ty = m.y + (Math.random() - 0.5) * 1.6; }
-  if (scared) m.heading = Math.atan2(-dxp, -dzp);
-  const sp = scared ? 2.6 : 0.8;
+  if (m.leader) { // o lider puxa o cardume
+    if (m.t <= 0) { sc.h += (Math.random() - 0.5) * 2.2; m.t = 1.5 + Math.random() * 2.5; }
+    const nx = sc.x + Math.sin(sc.h) * 0.7 * dt, nz = sc.z + Math.cos(sc.h) * 0.7 * dt;
+    if (getBlock(Math.floor(nx), SEA, Math.floor(nz)) === WATER) { sc.x = nx; sc.z = nz; }
+    else sc.h += Math.PI * 0.8 + Math.random() * 0.5;
+  }
+  let want;
+  if (scared) want = Math.atan2(-dxp, -dzp);
+  else {
+    const cx = sc.x - m.x, cz = sc.z - m.z;
+    want = Math.hypot(cx, cz) > 2.2 ? Math.atan2(cx, cz) : sc.h + Math.sin(performance.now() / 900 + m.x) * 0.4;
+  }
+  const diff = Math.atan2(Math.sin(want - m.heading), Math.cos(want - m.heading));
+  m.heading += diff * Math.min(1, dt * (scared ? 5 : 2.2));
+  const sp = scared ? 2.6 : 0.9;
   const nx = m.x + Math.sin(m.heading) * sp * dt, nz = m.z + Math.cos(m.heading) * sp * dt;
-  const wy = Math.floor(m.y + 0.15);
+  const wy = Math.floor(m.y);
   if (getBlock(Math.floor(nx), wy, Math.floor(nz)) === WATER && getBlock(Math.floor(nx), wy + 1, Math.floor(nz)) === WATER) { m.x = nx; m.z = nz; }
-  else { m.heading += 1.6 + Math.random() * 1.5; m.t = 0.8; }
-  const ty = m.ty === undefined ? m.y : m.ty;
-  const ny = m.y + Math.sign(ty - m.y) * Math.min(Math.abs(ty - m.y), 0.5 * dt);
-  if (getBlock(Math.floor(m.x), Math.floor(ny + 0.15), Math.floor(m.z)) === WATER && getBlock(Math.floor(m.x), Math.floor(ny + 0.5), Math.floor(m.z)) === WATER) m.y = ny;
+  else m.heading += Math.PI * 0.6;
+  m.y += (sc.depth - m.y) * Math.min(1, dt * 0.8);
   m.g.position.set(m.x, m.y, m.z);
   m.g.rotation.y = m.heading;
   m.walk += dt * (scared ? 18 : 8);
@@ -1332,6 +1609,7 @@ function ffRespawn(i) {
 }
 for (let i = 0; i < FF; i++) ffRespawn(i);
 function updateFireflies(t) {
+  if (DIM !== 'earth') { fireflies.visible = false; return; }
   const night = Math.max(0, Math.min(1, (0.1 - sunDir.y) * 4));
   ffMat.opacity = night * 0.9;
   fireflies.visible = night > 0.01;
@@ -1382,6 +1660,8 @@ function buildClouds(pi, pj, wCell) {
 }
 const cloudCol = new THREE.Color(), cloudNight = new THREE.Color(0x2b3452);
 function updateClouds(dt) {
+  if (DIM !== 'earth') { if (cloudMesh) cloudMesh.visible = false; return; }
+  if (cloudMesh) cloudMesh.visible = true;
   cloudWind += dt * 1.6;
   const wCell = Math.floor(cloudWind / CLOUD_CELL), frac = cloudWind - wCell * CLOUD_CELL;
   const pi = Math.floor((player.x - frac) / CLOUD_CELL), pj = Math.floor(player.z / CLOUD_CELL);
@@ -1503,12 +1783,33 @@ function endMoonTrip() {
   fadeEl.style.transition = 'opacity .6s'; fadeEl.style.opacity = 1;
   startPlay();
   setTimeout(() => {
-    cs.on = false; cs.ending = false;
+    cs.on = false; cs.ending = false; ascent = 0;
     document.body.classList.remove('cs', 'csend');
-    player.fly = false; respawn();
-    nameEl.textContent = 'De volta à Terra!'; nameEl.style.opacity = 1; nameTimer = 2.4;
+    switchDim('moon');
+    nameEl.textContent = 'Bem-vindo à Lua!'; nameEl.style.opacity = 1; nameTimer = 3;
     fadeEl.style.transition = 'opacity 1s'; fadeEl.style.opacity = 0;
   }, 700);
+}
+function switchDim(to) {
+  if (to === DIM) return;
+  dimPos[DIM] = { x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch };
+  DIM = to;
+  edits = dimEdits[to];
+  for (const ch of Array.from(chunks.values())) disposeChunk(ch);
+  clearMobs();
+  lastPcx = 1e9;
+  player.vx = player.vy = player.vz = 0; player.fly = false;
+  const p = to === 'moon' ? dimPos.moon : null;
+  if (p) { player.x = p.x; player.y = p.y; player.z = p.z; player.yaw = p.yaw; player.pitch = p.pitch; }
+  else if (to === 'moon') { player.x = 8.5; player.z = 8.5; player.y = moonH(8, 8) + 3; player.yaw = 0; player.pitch = -0.2; }
+  else respawn();
+  applyDimUI();
+  preload(2);
+  saveDirty = true; saveNow();
+}
+function applyDimUI() {
+  if (cloudMesh) cloudMesh.visible = DIM === 'earth';
+  updateMenu();
 }
 document.getElementById('back').addEventListener('click', endMoonTrip);
 skipEl.addEventListener('click', skipCutscene);
@@ -1573,7 +1874,7 @@ function frame(now) {
       if (keys.ArrowDown) player.pitch = Math.max(-1.55, player.pitch - 1.5 * dt);
     }
   }
-  if (!cs.on && !cs.starting) {
+  if (!cs.on && !cs.starting && DIM === 'earth') {
     if (active() && player.fly && player.vy > 2 && player.y > 60) ascent += dt;
     else if (ascent > 0) ascent = Math.max(0, ascent - dt * 0.35);
     if (ascent > 15 && hintStage < 1) { hintStage = 1; nameEl.textContent = 'Tem algo brilhando lá em cima… continue subindo!'; nameEl.style.opacity = 1; nameTimer = 3.5; }
@@ -1583,6 +1884,7 @@ function frame(now) {
   }
   updateChunks(2, 2);
   updateParticles(dt);
+  updateRings(dt);
   updateMobs(playing ? dt : 0);
   updateFireflies(now / 1000);
   updateClouds(playing ? dt : dt * 0.3);
@@ -1608,7 +1910,7 @@ function frame(now) {
 
   if (nameTimer > 0 && (nameTimer -= dt) <= 0) nameEl.style.opacity = 0;
   coordsEl.textContent = 'X ' + player.x.toFixed(1) + '  Y ' + player.y.toFixed(1) + '  Z ' + player.z.toFixed(1);
-  modeEl.textContent = player.fly ? 'Voando' : (player.inWater ? 'Nadando' : '');
+  modeEl.textContent = (DIM === 'moon' ? 'Lua · ' : '') + (player.fly ? 'Voando' : (player.inWater ? 'Nadando' : ''));
   waterU.uTime.value = now / 1000;
   if (cs.on) { updateCutscene(dt); renderer.render(cs.scene, cs.cam); }
   else renderer.render(scene, camera);
@@ -1622,15 +1924,18 @@ function preload(r) {
 }
 function init() {
   applySettings(false);
-  if (save && save.player) {
-    Object.assign(player, save.player);
+  const sp = dimPos[DIM] || (DIM === 'earth' && save && save.player) || null;
+  if (sp) {
+    Object.assign(player, sp);
     player.y += 0.05;
+  } else if (DIM === 'moon') {
+    player.x = 8.5; player.z = 8.5; player.y = moonH(8, 8) + 3; player.yaw = 0; player.pitch = -0.2;
   } else {
     const s = findSpawn();
     player.x = s[0] + 0.5; player.z = s[2] + 0.5; player.y = s[1] + 2;
     player.yaw = s[3] || 0; player.pitch = -0.12;
   }
-  updateMenu();
+  applyDimUI();
   setFog();
   preload(2);
   last = performance.now();
@@ -1638,6 +1943,6 @@ function init() {
   loadingEl.style.display = 'none';
 }
 // permite que testes automatizados abram o jogo sem clique
-window.__blocoverso = { cs, startMoonTrip, setAscent: v => { ascent = v; }, player, startPlay, getBlock, setBlock, chunks, mobs, addMob, setTime: t => { timeOfDay = t; } };
+window.__blocoverso = { cs, startMoonTrip, setAscent: v => { ascent = v; }, player, startPlay, getBlock, setBlock, chunks, mobs, addMob, setTime: t => { timeOfDay = t; }, switchDim, favelaCell, riverBridge, riverX, moonH, findSpawn, getDim: () => DIM, rings, particles, splash };
 setTimeout(init, 30);
 })();
