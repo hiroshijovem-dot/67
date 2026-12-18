@@ -55,6 +55,11 @@ float vnoise2(vec2 p) {
 	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
+// ruido de varias oitavas: bolhas e manchas irregulares de arrebentacao
+float fbm2(vec2 p) {
+	return 0.55 * vnoise2(p) + 0.3 * vnoise2(p * 2.03 + vec2(7.1, 3.7)) + 0.15 * vnoise2(p * 4.01 - vec2(3.3, 9.2));
+}
+
 void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	w_top = step(0.5, NORMAL.y);
@@ -77,6 +82,7 @@ void fragment() {
 	// normal por pixel: sem ela, a normal interpolada entre os cantos de cada bloco faz faixas (xadrez)
 	vec3 nw = w_n;
 	float open_foam = 0.0;
+	float brk = 0.0;
 	if (w_top > 0.5) {
 		float h;
 		vec2 gl;
@@ -84,11 +90,12 @@ void fragment() {
 		vec3 nl = vec3(-w_amp * 2.0 * gl.x, 1.0, -w_amp * 2.0 * gl.y);
 		// espuma de crista: so onde a onda esta alta, em manchas que andam devagar
 		float crest = smoothstep(0.5, 1.0, h);
+		brk = smoothstep(0.1, 0.8, h);
 		float patch = smoothstep(0.4, 0.7,
 			vnoise2(w_pos.xz * 0.55 + vec2(time * 0.12, -time * 0.09)) * 0.65 +
 			vnoise2(w_pos.xz * 2.1 - vec2(time * 0.25, 0.0)) * 0.35);
 		float speck = 0.7 + 0.3 * vnoise2(w_pos.xz * 4.5 + vec2(time * 0.4, time * 0.2));
-		open_foam = crest * patch * speck * 0.85;
+		open_foam = crest * patch * speck * 0.6;
 		// ondulacao fina, so perto (de longe vira media e some)
 		vec2 gr;
 		ripple(w_pos.xz, time, gr);
@@ -103,15 +110,24 @@ void fragment() {
 	float pulse = 0.65 + 0.35 * sin(time * 2.0 + w_pos.x * 3.0 + w_pos.z * 2.0);
 	// (sem produto de senos em x e z: isso desenha um xadrez de blocos)
 	float breakup = 0.75 + 0.25 * sin(w_pos.x * 1.7 + time * 1.4 + sin(w_pos.z * 1.1 + time) * 1.2);
-	float foam = min(1.0, clamp(UV2.x, 0.0, 1.0) * pulse * breakup + open_foam);
+	// arrebentacao: zona rasa com cristas que quebram e bolhas, andando em direcao a praia
+	float surf = 1.0 - smoothstep(0.1, 0.7, COLOR.a);
+	float bub = fbm2(w_pos.xz * 1.4 + vec2(-time * 0.35, time * 0.18) + 0.6 * vec2(sin(time * 0.5 + w_pos.z * 0.3), 0.0));
+	float surf_foam = surf * (0.45 * brk + 0.75 * bub);
+	surf_foam = smoothstep(0.42, 0.66, surf_foam);
+	float foam = min(1.0, clamp(UV2.x, 0.0, 1.0) * pulse * breakup + open_foam + surf_foam);
 	// brilho que oscila: pequenas variacoes de cor, em faixas tortas e longas
 	float shim = 0.5 + 0.5 * sin(w_pos.x * 0.6 + time * 0.9 + sin(w_pos.z * 0.45 - time * 0.7) * 1.5);
 	vec3 col = COLOR.rgb * (0.95 + 0.1 * shim);
-	col = mix(col, vec3(0.96, 0.99, 1.0), foam);
+	// espuma: branca com leve tom de azul nas bolhas mais escuras
+	vec3 foam_col = vec3(0.93, 0.97, 1.0) * (0.9 + 0.1 * vnoise2(w_pos.xz * 9.0 + vec2(time * 0.6, 0.0)));
+	col = mix(col, foam_col, foam);
 	// reflexo do ceu: mais forte de longe (angulo rasante)
 	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
 	ALBEDO = mix(col, sky_color, clamp(fres * 0.7 + 0.08, 0.0, 1.0));
 	ROUGHNESS = 0.06 + 0.1 * UV2.y * (1.0 - COLOR.a * 0.5);
+	// espuma nao reflete como agua: fica fosca
+	ROUGHNESS = mix(ROUGHNESS, 0.85, foam);
 	SPECULAR = 0.7;
 	METALLIC = 0.0;
 	// raso: quase transparente (mostra a areia); fundo: mais opaco
