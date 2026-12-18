@@ -782,6 +782,10 @@ const MOBS = {
   lanudo:    { r: 0.45, h: 1.2, hp: 3, color: [240, 232, 214] },
   pulinho:   { r: 0.4,  h: 0.8, hp: 3, color: [79, 214, 196] },
   sombrinho: { r: 0.32, h: 1.9, hp: 2, color: [74, 55, 114] },
+  orelhudo:  { r: 0.3,  h: 0.7, hp: 2, color: [194, 165, 137] },
+  patota:    { r: 0.32, h: 0.8, hp: 2, color: [244, 208, 63] },
+  peixinho:  { r: 0.25, h: 0.35, hp: 1, color: [255, 140, 60] },
+  borboleta: { r: 0.2,  h: 0.3, hp: 1, color: [120, 170, 255] },
 };
 const mobs = [];
 const mobMats = {};
@@ -818,6 +822,43 @@ function buildMob(type) {
     mbox(o.body, 0.34, 0.34, 0.34, 0x1f7f77, 0, 0.4, 0);
     mbox(o.body, 0.12, 0.14, 0.04, 0x10302d, -0.17, 0.5, 0.41, true);
     mbox(o.body, 0.12, 0.14, 0.04, 0x10302d, 0.17, 0.5, 0.41, true);
+  } else if (type === 'orelhudo') {
+    o.body = new THREE.Group(); g.add(o.body);
+    mbox(o.body, 0.4, 0.4, 0.6, 0xc2a589, 0, 0.3, 0);
+    mbox(o.body, 0.3, 0.3, 0.3, 0xcdb299, 0, 0.5, 0.36);
+    mbox(o.body, 0.07, 0.3, 0.07, 0xc2a589, -0.08, 0.82, 0.34);
+    mbox(o.body, 0.07, 0.3, 0.07, 0xc2a589, 0.08, 0.82, 0.34);
+    mbox(o.body, 0.06, 0.06, 0.04, 0x222222, -0.09, 0.55, 0.52);
+    mbox(o.body, 0.06, 0.06, 0.04, 0x222222, 0.09, 0.55, 0.52);
+    mbox(o.body, 0.16, 0.16, 0.12, 0xffffff, 0, 0.34, -0.34);
+  } else if (type === 'patota') {
+    o.body = new THREE.Group(); g.add(o.body);
+    mbox(o.body, 0.5, 0.4, 0.62, 0xf4d03f, 0, 0.42, 0);
+    mbox(o.body, 0.12, 0.28, 0.4, 0xe0b92a, -0.3, 0.45, -0.02);
+    mbox(o.body, 0.12, 0.28, 0.4, 0xe0b92a, 0.3, 0.45, -0.02);
+    mbox(o.body, 0.3, 0.3, 0.3, 0xf4d03f, 0, 0.8, 0.28);
+    mbox(o.body, 0.2, 0.08, 0.18, 0xf08a24, 0, 0.76, 0.5);
+    mbox(o.body, 0.06, 0.06, 0.04, 0x222222, -0.1, 0.86, 0.44);
+    mbox(o.body, 0.06, 0.06, 0.04, 0x222222, 0.1, 0.86, 0.44);
+    mbox(o.body, 0.1, 0.22, 0.1, 0xf08a24, -0.12, 0.11, 0.05);
+    mbox(o.body, 0.1, 0.22, 0.1, 0xf08a24, 0.12, 0.11, 0.05);
+  } else if (type === 'peixinho') {
+    o.body = new THREE.Group(); g.add(o.body);
+    mbox(o.body, 0.2, 0.26, 0.5, 0xff8c3c, 0, 0.18, 0);
+    mbox(o.body, 0.04, 0.12, 0.2, 0xffd0a0, 0, 0.36, 0);
+    mbox(o.body, 0.05, 0.04, 0.05, 0x111111, -0.11, 0.22, 0.17);
+    mbox(o.body, 0.05, 0.04, 0.05, 0x111111, 0.11, 0.22, 0.17);
+    const tail = new THREE.Group(); tail.position.set(0, 0.18, -0.25); o.body.add(tail);
+    mbox(tail, 0.04, 0.26, 0.2, 0xffb06a, 0, 0, -0.1);
+    o.legs.push(tail);
+  } else if (type === 'borboleta') {
+    o.body = new THREE.Group(); g.add(o.body);
+    mbox(o.body, 0.06, 0.06, 0.26, 0x2b2b3a, 0, 0.15, 0);
+    for (const s of [-1, 1]) {
+      const w = new THREE.Group(); w.position.set(s * 0.03, 0.17, 0); o.body.add(w);
+      mbox(w, 0.3, 0.02, 0.26, s < 0 ? 0x78aaff : 0xa38cff, s * 0.15, 0, 0);
+      o.legs.push(w);
+    }
   } else {
     o.body = mbox(g, 0.7, 1.1, 0.5, 0x3b2a5c, 0, 0.8, 0);
     mbox(g, 0.6, 0.5, 0.6, 0x4a3772, 0, 1.65, 0);
@@ -863,20 +904,35 @@ function isNight() { return sunDir.y < 0.02; }
 let spawnTimer = 0;
 function trySpawn() {
   const night = isNight();
-  const hostile = mobs.filter(m => m.type === 'sombrinho').length, calm = mobs.length - hostile;
-  for (let tries = 0; tries < 6; tries++) {
+  const count = t => mobs.filter(m => m.type === t).length;
+  const hostile = count('sombrinho'), fish = count('peixinho'), flies = count('borboleta');
+  const calm = mobs.length - hostile - fish - flies;
+  for (let tries = 0; tries < 8; tries++) {
     const a = Math.random() * Math.PI * 2, d = 14 + Math.random() * 26;
     const x = Math.floor(player.x + Math.cos(a) * d), z = Math.floor(player.z + Math.sin(a) * d);
+    // peixes: colunas d'agua com pelo menos 3 blocos de fundo
+    if (fish < 9 && getBlock(x, SEA, z) === WATER && getBlock(x, SEA - 2, z) === WATER && getBlock(x, SEA - 1, z) === WATER) {
+      addMob('peixinho', x + 0.5, SEA - 1 - Math.random(), z + 0.5); return;
+    }
     const g = groundAt(x, z);
     if (!g || g.id === LEAVES) continue;
     const px = x + 0.5, pz = z + 0.5, py = g.y + 1;
     if (night && hostile < 6 && Math.random() < 0.7) { addMob('sombrinho', px, py, pz); return; }
-    if (calm < 10 && g.id === GRASS) { addMob(Math.random() < 0.6 ? 'lanudo' : 'pulinho', px, py, pz); return; }
+    if (!night && flies < 6 && g.id === GRASS && Math.random() < 0.3) { addMob('borboleta', px, py + 1.5, pz); return; }
+    if (calm < 16 && g.id === GRASS) {
+      const r = Math.random();
+      const nearWater = g.y <= SEA + 3 && (getBlock(x + 3, SEA, z) === WATER || getBlock(x - 3, SEA, z) === WATER || getBlock(x, SEA, z + 3) === WATER || getBlock(x, SEA, z - 3) === WATER);
+      addMob(nearWater && r < 0.5 ? 'patota' : (r < 0.35 ? 'lanudo' : (r < 0.6 ? 'orelhudo' : (r < 0.8 ? 'patota' : 'pulinho'))), px, py, pz);
+      return;
+    }
   }
 }
 function updateMob(m, dt) {
   const dxp = player.x - m.x, dzp = player.z - m.z, dist = Math.hypot(dxp, dzp);
   m.t -= dt; m.cd -= dt; m.panic -= dt;
+  if (m.type === 'peixinho') { updateFish(m, dt, dxp, dzp); return; }
+  if (m.type === 'borboleta') { updateButterfly(m, dt); return; }
+  const hopper = m.type === 'pulinho' || m.type === 'orelhudo';
   let speed = 0;
   if (m.type === 'sombrinho') {
     if (dist < 22) { m.heading = Math.atan2(dxp, dzp); speed = 2.7; }
@@ -887,21 +943,22 @@ function updateMob(m, dt) {
       player.vx += nx * 9; player.vz += nz * 9; player.vy = 5.5; player.onGround = false;
       m.cd = 1.1; sfx('break');
     }
-  } else if (m.type === 'lanudo') {
+  } else if (m.type === 'lanudo' || m.type === 'patota') {
     if (m.panic > 0) { m.heading = Math.atan2(-dxp, -dzp); speed = 3.4; }
     else {
       if (m.t <= 0) { m.moving = Math.random() < 0.6; m.heading = Math.random() * 6.28; m.t = 1.5 + Math.random() * 3; }
-      speed = m.moving ? 1.0 : 0;
+      speed = m.moving ? (m.type === 'patota' ? 0.9 : 1.0) : 0;
     }
-  } else { // pulinho
+  } else { // pulinho e orelhudo: andam aos pulos
     if (m.onGround && m.t <= 0) {
       m.heading = m.panic > 0 ? Math.atan2(-dxp, -dzp) : Math.random() * 6.28;
-      const s = m.panic > 0 ? 4 : 2.4;
-      m.vx = Math.sin(m.heading) * s; m.vz = Math.cos(m.heading) * s; m.vy = 6.6; m.onGround = false;
-      m.t = 0.7 + Math.random() * 1.6;
+      const rabbit = m.type === 'orelhudo';
+      const s = m.panic > 0 ? 4.5 : (rabbit ? 3 : 2.4);
+      m.vx = Math.sin(m.heading) * s; m.vz = Math.cos(m.heading) * s; m.vy = rabbit ? 5.2 : 6.6; m.onGround = false;
+      m.t = (rabbit ? 0.5 : 0.7) + Math.random() * (rabbit ? 2.2 : 1.6);
     }
   }
-  if (m.type !== 'pulinho') {
+  if (!hopper) {
     const k = Math.min(1, dt * 8);
     m.vx += (Math.sin(m.heading) * speed - m.vx) * k;
     m.vz += (Math.cos(m.heading) * speed - m.vz) * k;
@@ -918,22 +975,56 @@ function updateMob(m, dt) {
   const ny = m.y + m.vy * dt;
   if (mobCollides(m, m.x, ny, m.z)) { if (m.vy < 0) m.onGround = true; m.vy = 0; }
   else { m.y = ny; m.onGround = false; }
-  if (blocked && m.onGround && m.type !== 'pulinho') { m.vy = 7.6; m.onGround = false; }
+  if (blocked && m.onGround && !hopper) { m.vy = 7.6; m.onGround = false; }
   // visual
   m.g.position.set(m.x, m.y, m.z);
   const target = Math.atan2(Math.sin(m.heading), Math.cos(m.heading));
-  if (speed > 0 || m.type === 'pulinho') m.g.rotation.y = target;
+  if (speed > 0 || hopper) m.g.rotation.y = target;
   m.walk += Math.hypot(m.vx, m.vz) * dt * 3.2;
   if (m.type === 'lanudo') {
     const sw = Math.sin(m.walk) * 0.7 * Math.min(1, Math.hypot(m.vx, m.vz));
     m.legs.forEach((l, i) => { l.rotation.x = (i === 0 || i === 3 ? sw : -sw); });
-  } else if (m.type === 'pulinho') {
+  } else if (hopper) {
     const s = m.onGround ? 0.82 + Math.max(0, 0.2 * Math.sin(performance.now() / 260 + m.x)) : 1.18;
     m.body.scale.set(2 - s, s, 2 - s);
+  } else if (m.type === 'patota') {
+    m.g.rotation.z = Math.sin(m.walk * 1.5) * 0.12 * Math.min(1, Math.hypot(m.vx, m.vz));
   } else {
     m.g.rotation.z = Math.sin(performance.now() / 160 + m.x) * 0.03;
   }
   if (m.y < -10) removeMob(m);
+}
+// peixinho: nada dentro d'agua e vira quando encontra a margem
+function updateFish(m, dt, dxp, dzp) {
+  const scared = m.panic > 0 && Math.hypot(dxp, dzp) < 8;
+  if (m.t <= 0) { m.heading = Math.random() * 6.28; m.t = 1.2 + Math.random() * 2.5; m.ty = m.y + (Math.random() - 0.5) * 1.6; }
+  if (scared) m.heading = Math.atan2(-dxp, -dzp);
+  const sp = scared ? 2.6 : 0.8;
+  const nx = m.x + Math.sin(m.heading) * sp * dt, nz = m.z + Math.cos(m.heading) * sp * dt;
+  const wy = Math.floor(m.y + 0.15);
+  if (getBlock(Math.floor(nx), wy, Math.floor(nz)) === WATER && getBlock(Math.floor(nx), wy + 1, Math.floor(nz)) === WATER) { m.x = nx; m.z = nz; }
+  else { m.heading += 1.6 + Math.random() * 1.5; m.t = 0.8; }
+  const ty = m.ty === undefined ? m.y : m.ty;
+  const ny = m.y + Math.sign(ty - m.y) * Math.min(Math.abs(ty - m.y), 0.5 * dt);
+  if (getBlock(Math.floor(m.x), Math.floor(ny + 0.15), Math.floor(m.z)) === WATER && getBlock(Math.floor(m.x), Math.floor(ny + 0.5), Math.floor(m.z)) === WATER) m.y = ny;
+  m.g.position.set(m.x, m.y, m.z);
+  m.g.rotation.y = m.heading;
+  m.walk += dt * (scared ? 18 : 8);
+  if (m.legs[0]) m.legs[0].rotation.y = Math.sin(m.walk) * 0.5;
+}
+// borboleta: voa baixo durante o dia
+function updateButterfly(m, dt) {
+  if (m.t <= 0) { m.heading += (Math.random() - 0.5) * 2.4; m.t = 0.4 + Math.random() * 1.2; }
+  const nx = m.x + Math.sin(m.heading) * 1.3 * dt, nz = m.z + Math.cos(m.heading) * 1.3 * dt;
+  if (solidAt(Math.floor(nx), Math.floor(m.y + 0.1), Math.floor(nz))) { m.heading += 2; m.y += 2 * dt; }
+  else { m.x = nx; m.z = nz; }
+  const g = groundAt(Math.floor(m.x), Math.floor(m.z));
+  const ty = (g ? g.y + 1 : m.y) + 1.2 + Math.sin(performance.now() / 700 + m.x) * 0.5;
+  m.y += (ty - m.y) * Math.min(1, dt * 1.5);
+  m.g.position.set(m.x, m.y, m.z);
+  m.g.rotation.y = m.heading;
+  const f = Math.sin(performance.now() / 45 + m.z) * 0.9;
+  if (m.legs[0]) { m.legs[0].rotation.z = f; m.legs[1].rotation.z = -f; }
 }
 function updateMobs(dt) {
   if (dt <= 0) return;
@@ -942,7 +1033,7 @@ function updateMobs(dt) {
   for (let i = mobs.length - 1; i >= 0; i--) {
     const m = mobs[i];
     const d = Math.hypot(m.x - player.x, m.z - player.z);
-    if (d > 75 || (m.type === 'sombrinho' && sunDir.y > 0.2)) {
+    if (d > 75 || (m.type === 'sombrinho' && sunDir.y > 0.2) || (m.type === 'borboleta' && sunDir.y < 0.02)) {
       if (m.type === 'sombrinho' && d < 60) spawnColorParticles(m.x, m.y + 1, m.z, MOBS.sombrinho.color);
       removeMob(m); continue;
     }
@@ -1010,6 +1101,56 @@ function updateFireflies(t) {
   ffGeo.attributes.position.needsUpdate = true;
 }
 
+// ---------------------------------------------------------------- nuvens (blocos brancos que derivam com o vento)
+const CLOUD_Y = 84, CLOUD_CELL = 12, CLOUD_THICK = 4, CLOUD_R = 22;
+const cloudMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.88, fog: false, depthWrite: false });
+let cloudMesh = null, cloudKey = '', cloudWind = 0;
+function cloudAt(k, j) { return fbm(k / 3.2 + 300, j / 3.2 + 300, 3) > 0.04; }
+function buildClouds(pi, pj, wCell) {
+  const P = [], C = [], I = [];
+  const quad = (a, b, c, d, shade) => {
+    const n = P.length / 3;
+    P.push(...a, ...b, ...c, ...d);
+    for (let i = 0; i < 4; i++) C.push(shade, shade, shade);
+    I.push(n, n + 1, n + 2, n, n + 2, n + 3);
+  };
+  const has = (i, j) => cloudAt(i - wCell, j);
+  for (let j = pj - CLOUD_R; j <= pj + CLOUD_R; j++) for (let i = pi - CLOUD_R; i <= pi + CLOUD_R; i++) {
+    if (!has(i, j)) continue;
+    const x0 = i * CLOUD_CELL, x1 = x0 + CLOUD_CELL, z0 = j * CLOUD_CELL, z1 = z0 + CLOUD_CELL;
+    const y0 = CLOUD_Y, y1 = CLOUD_Y + CLOUD_THICK;
+    quad([x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0], 1.0);
+    quad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], 0.72);
+    if (!has(i - 1, j)) quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], 0.86);
+    if (!has(i + 1, j)) quad([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], 0.86);
+    if (!has(i, j - 1)) quad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], 0.8);
+    if (!has(i, j + 1)) quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], 0.8);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P), 3));
+  g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(C), 3));
+  g.setIndex(I);
+  g.computeBoundingSphere();
+  if (cloudMesh) { scene.remove(cloudMesh); cloudMesh.geometry.dispose(); }
+  cloudMesh = new THREE.Mesh(g, cloudMat);
+  cloudMesh.renderOrder = 2; cloudMesh.frustumCulled = false;
+  scene.add(cloudMesh);
+}
+const cloudCol = new THREE.Color(), cloudNight = new THREE.Color(0x2b3452);
+function updateClouds(dt) {
+  cloudWind += dt * 1.6;
+  const wCell = Math.floor(cloudWind / CLOUD_CELL), frac = cloudWind - wCell * CLOUD_CELL;
+  const pi = Math.floor((player.x - frac) / CLOUD_CELL), pj = Math.floor(player.z / CLOUD_CELL);
+  const k = pi + ',' + pj + ',' + wCell;
+  if (k !== cloudKey) { cloudKey = k; buildClouds(pi, pj, wCell); }
+  cloudMesh.position.x = frac;
+  const day = THREE.MathUtils.smoothstep(sunDir.y, -0.12, 0.22);
+  const dusk = Math.max(0, 1 - Math.abs(sunDir.y) / 0.3) * 0.45;
+  cloudCol.copy(cloudNight).lerp(tmpCloudDay, day).lerp(cDusk, dusk);
+  cloudMat.color.copy(cloudCol);
+}
+const tmpCloudDay = new THREE.Color(0xffffff);
+
 // ---------------------------------------------------------------- loop
 const coordsEl = document.getElementById('coords'), fpsEl = document.getElementById('fps'), modeEl = document.getElementById('mode');
 const waterEl = document.getElementById('water');
@@ -1035,6 +1176,7 @@ function frame(now) {
   updateParticles(dt);
   updateMobs(playing ? dt : 0);
   updateFireflies(now / 1000);
+  updateClouds(playing ? dt : dt * 0.3);
 
   camera.position.set(player.x, player.y + EYE, player.z);
   camera.rotation.set(player.pitch, player.yaw, 0);
