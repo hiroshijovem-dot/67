@@ -5,8 +5,8 @@ render_mode cull_disabled, depth_draw_opaque, specular_schlick_ggx;
 // UV2.x = espuma (perto de areia e pedra), UV2.y = rugosidade do bioma
 //
 // Duas escalas de onda:
-//  - ondas longas, no vertice: frequencia baixa para nao aliasar na grade de blocos
-//    (com um vertice por bloco, frequencia alta vira o xadrez que aparecia antes);
+//  - trem de ondas de arrebentacao, no vertice: frentes paralelas, cristas finas e vales largos
+//    (como as ondas que chegam na praia). Frequencia baixa para nao aliasar na grade de blocos;
 //  - ondulacao fina, por pixel no fragmento: so mexe na normal, some de longe.
 uniform float time = 0.0;
 uniform float wind = 0.0;
@@ -17,15 +17,25 @@ varying vec3 w_n;
 varying float w_top;
 varying float w_amp;
 
-// ondas longas (rad por bloco de 0.09 a 0.31): altura e gradiente
-void long_wave(vec2 p, float t, out float h, out vec2 g) {
-	float a1 = p.x * 0.20 + p.y * 0.08 + t * 1.1;
-	float a2 = p.x * 0.09 - p.y * 0.19 + t * 0.8;
-	float a3 = p.x * 0.31 + p.y * 0.27 + t * 1.5;
-	h = 0.55 * sin(a1) + 0.35 * sin(a2) + 0.25 * sin(a3);
-	g = vec2(
-		0.55 * 0.20 * cos(a1) + 0.35 * 0.09 * cos(a2) + 0.25 * 0.31 * cos(a3),
-		0.55 * 0.08 * cos(a1) - 0.35 * 0.19 * cos(a2) + 0.25 * 0.27 * cos(a3));
+// trem de ondas de arrebentacao: uma frente dominante e uma secundaria mais fraca.
+// A altura de cada frente e u^3 (u = 0..1): a crista sai fina e o vale fica largo.
+// h ja sai multiplicada pela amplitude; g e o gradiente de h em x,z (para a normal).
+// info.x = u da frente principal (1 no topo da crista), info.y = fase da frente principal.
+void swell(vec2 p, float t, float amp, out float h, out vec2 g, out vec2 info) {
+	vec2 d1 = vec2(0.94, 0.34);
+	vec2 d2 = vec2(0.45, -0.89);
+	float k1 = 0.55;
+	float k2 = 0.75;
+	float ph1 = dot(p, d1) * k1 - t * 0.9;
+	float ph2 = dot(p, d2) * k2 - t * 1.25;
+	float u1 = 0.5 + 0.5 * sin(ph1);
+	float u2 = 0.5 + 0.5 * sin(ph2);
+	h = amp * ((u1 * u1 * u1 - 0.25) + 0.4 * (u2 * u2 * u2 - 0.25));
+	// dh/dph = 1.5 u^2 cos(ph); como a fase cresce com k*p, dh/dp = dh/dph * k * direcao
+	float c1 = 1.5 * u1 * u1 * cos(ph1) * k1;
+	float c2 = 1.5 * u2 * u2 * cos(ph2) * k2;
+	g = amp * (c1 * d1 + 0.4 * c2 * d2);
+	info = vec2(u1, ph1);
 }
 
 // ondulacao fina (so gradiente, usada na normal de cada pixel)
@@ -66,14 +76,16 @@ void vertex() {
 	w_n = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	w_amp = 0.0;
 	if (w_top > 0.5) {
-		// so a altura vai no vertice (silhueta); a normal das ondas e calculada por pixel
+		// mar aberto: ondas altas; perto da praia: menores (a onda diminui na raso)
 		float deep = 0.25 + 0.75 * COLOR.a;
-		w_amp = (0.10 + 0.30 * deep) * UV2.y * (1.0 + 0.6 * wind);
+		w_amp = (0.45 + 0.55 * deep) * UV2.y * (1.0 + 0.6 * wind);
 		float h;
 		vec2 g;
-		long_wave(wp.xz, time, h, g);
-		VERTEX.y += w_amp * h;
-		wp.y += w_amp * h;
+		vec2 info;
+		// so a altura vai no vertice (silhueta); a normal de cada pixel e calculada no fragmento
+		swell(wp.xz, time, w_amp, h, g, info);
+		VERTEX.y += h;
+		wp.y += h;
 	}
 	w_pos = wp;
 }
@@ -85,17 +97,17 @@ void fragment() {
 	float brk = 0.0;
 	if (w_top > 0.5) {
 		float h;
-		vec2 gl;
-		long_wave(w_pos.xz, time, h, gl);
-		vec3 nl = vec3(-w_amp * 2.0 * gl.x, 1.0, -w_amp * 2.0 * gl.y);
-		// espuma de crista: so onde a onda esta alta, em manchas que andam devagar
-		float crest = smoothstep(0.5, 1.0, h);
-		brk = smoothstep(0.1, 0.8, h);
-		float patch = smoothstep(0.4, 0.7,
-			vnoise2(w_pos.xz * 0.55 + vec2(time * 0.12, -time * 0.09)) * 0.65 +
-			vnoise2(w_pos.xz * 2.1 - vec2(time * 0.25, 0.0)) * 0.35);
-		float speck = 0.7 + 0.3 * vnoise2(w_pos.xz * 4.5 + vec2(time * 0.4, time * 0.2));
-		open_foam = crest * patch * speck * 0.6;
+		vec2 g;
+		vec2 info;
+		swell(w_pos.xz, time, w_amp, h, g, info);
+		vec3 nl = vec3(-g.x, 1.0, -g.y);
+		// espuma de crista: so no topo fino da frente de onda, em faixas paralelas a crista
+		float lip = smoothstep(0.93, 0.995, info.x);
+		float along = dot(w_pos.xz, vec2(-0.34, 0.94));
+		float streak = vnoise2(vec2(along * 0.9, info.y * 0.45));
+		open_foam = clamp(lip * (0.3 + 1.1 * streak) - 0.15, 0.0, 1.0);
+		// quanto mais alta a crista, mais ela quebra (usado na arrebentacao da praia)
+		brk = smoothstep(0.5, 0.95, info.x);
 		// ondulacao fina, so perto (de longe vira media e some)
 		vec2 gr;
 		ripple(w_pos.xz, time, gr);
