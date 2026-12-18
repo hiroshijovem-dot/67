@@ -9,7 +9,7 @@ var offsets: Array = []         # deslocamentos de chunk, do mais perto para o m
 var mat_opaque: StandardMaterial3D
 var mat_glass: StandardMaterial3D
 var mat_algae: StandardMaterial3D
-var mat_leaves: StandardMaterial3D
+var mat_leaves: ShaderMaterial
 var mat_water: ShaderMaterial
 var edits_dirty: bool = false
 
@@ -35,14 +35,10 @@ func _ready() -> void:
 	mat_algae.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 	mat_algae.alpha_scissor_threshold = 0.5
 	mat_algae.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat_leaves = StandardMaterial3D.new()
-	mat_leaves.vertex_color_use_as_albedo = true
-	mat_leaves.albedo_texture = atlas_tex
-	mat_leaves.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	mat_leaves.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-	mat_leaves.alpha_scissor_threshold = 0.5
-	mat_leaves.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat_leaves.roughness = 0.9
+	# folhagem: recorte alfa e balanco com o vento (shaders/leaves.gdshader)
+	mat_leaves = ShaderMaterial.new()
+	mat_leaves.shader = load("res://shaders/leaves.gdshader")
+	mat_leaves.set_shader_parameter("albedo_tex", atlas_tex)
 	mat_water = ShaderMaterial.new()
 	mat_water.shader = load("res://shaders/water.gdshader")
 	_make_offsets(12)

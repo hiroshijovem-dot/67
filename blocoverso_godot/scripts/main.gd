@@ -547,6 +547,7 @@ func _process(delta: float) -> void:
 				hold_r = 0.25
 	water_time += dt
 	world.mat_water.set_shader_parameter("time", water_time)
+	world.mat_leaves.set_shader_parameter("time", water_time)
 	_update_hud(dt)
 	save_t += dt
 	if save_t > 6.0:
