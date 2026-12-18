@@ -8,6 +8,9 @@ const CH := 64
 const SEA := 22
 const DECK := 23
 const CONT_R := 430.0
+## Arquipelago: em vez de um continente, cada celula de ARCH_CELL blocos tem ou nao uma ilha.
+const ARCHIPELAGO := true
+const ARCH_CELL := 170.0
 const LAVA_Y := 7
 const BR_STEP := 120
 const BR_OFF := 60
@@ -30,6 +33,7 @@ static var fav_cache: Dictionary = {}
 static var bridge_cache: Dictionary = {}
 static var spawn_cache: Array = []
 static var spawn_seed: int = -1
+static var isle_cache: Dictionary = {}
 ## Modo de teste: uma ilha de areia no meio do mar (so areia e agua), para ajustar a agua.
 static var island: bool = false
 const ISLAND_R := 20.0
@@ -40,6 +44,7 @@ static func reset_caches() -> void:
 	bridge_cache.clear()
 	spawn_cache = []
 	spawn_seed = -1
+	isle_cache.clear()
 
 
 static func cidx(x: int, y: int, z: int) -> int:
@@ -58,7 +63,67 @@ static func coast_r(x: float, z: float) -> float:
 
 ## Positivo = terra adentro, negativo = mar.
 static func coast_dist(x: float, z: float) -> float:
-	return coast_r(x, z) - sqrt(x * x + z * z)
+	if not ARCHIPELAGO:
+		return coast_r(x, z) - sqrt(x * x + z * z)
+	return _arch_dist(x, z)
+
+
+## Ilha da celula (i, j): [centro x, centro z, raio, semente da costa]. Vazio = mar aberto.
+static func _isle(i: int, j: int) -> Array:
+	var key: int = i * 100003 + j
+	if isle_cache.has(key):
+		return isle_cache[key]
+	var isl: Array = []
+	if JsNoise.hash2(i * 7 + 3, j * 13 + 5) >= 0.25:
+		var cx: float = (float(i) + 0.2 + 0.6 * JsNoise.hash2(i * 11 + 1, j * 17 + 2)) * ARCH_CELL
+		var cz: float = (float(j) + 0.2 + 0.6 * JsNoise.hash2(i * 19 + 4, j * 23 + 6)) * ARCH_CELL
+		var rr: float = 32.0 + 48.0 * JsNoise.hash2(i * 29 + 8, j * 31 + 9)
+		isl = [cx, cz, rr, float(i * 1000 + j)]
+	isle_cache[key] = isl
+	return isl
+
+
+## Distancia com sinal a costa da ilha mais proxima (positivo = terra, negativo = mar).
+## Abaixo de -40 vira -40: height_at ja satura o fundo do mar ali (max(-12, s*0.3)), entao e o mesmo resultado.
+## A costa e um raio com ruido proprio por ilha; o ruido so entra longe do centro, para o interior ficar liso.
+static func _arch_dist(x: float, z: float) -> float:
+	var ci: int = floori(x / ARCH_CELL)
+	var cj: int = floori(z / ARCH_CELL)
+	var best: float = -40.0
+	for j in range(cj - 1, cj + 2):
+		for i in range(ci - 1, ci + 2):
+			var isl: Array = _isle(i, j)
+			if isl.is_empty():
+				continue
+			var dx: float = x - float(isl[0])
+			var dz: float = z - float(isl[1])
+			var d: float = sqrt(dx * dx + dz * dz)
+			var rr: float = float(isl[2])
+			# maior valor possivel desta ilha (fator do raio <= 1.3): se nao passa do melhor, ignora
+			if rr * 1.35 - d <= best:
+				continue
+			var ang: float = atan2(dz, dx)
+			var seed_off: float = float(isl[3]) * 0.37
+			var n: float = JsNoise.fbm(cos(ang) * 1.5 + seed_off, sin(ang) * 1.5 + seed_off * 0.6, 3)
+			var w: float = smoothstep(rr * 0.4, rr, d)
+			best = maxf(best, rr * (0.8 + 0.5 * n * w) - d)
+	return best
+
+
+## Centro da ilha mais proxima da origem (o spawn nasce ali, na costa).
+static func _nearest_isle() -> Vector2:
+	var best := Vector2(0.0, 0.0)
+	var bd: float = INF
+	for j in range(-2, 3):
+		for i in range(-2, 3):
+			var isl: Array = _isle(i, j)
+			if isl.is_empty():
+				continue
+			var c := Vector2(float(isl[0]), float(isl[1]))
+			if c.length() < bd:
+				bd = c.length()
+				best = c
+	return best
 
 
 static func river_x(z: float) -> float:
@@ -617,36 +682,56 @@ static func find_spawn() -> Array:
 	var ang0: float = float(JsNoise.seed % 6283) / 1000.0
 	var dxa: float = cos(ang0)
 	var dza: float = sin(ang0)
+	# arquipelago: parte do centro da ilha mais proxima da origem
+	var c0: Vector2 = _nearest_isle() if ARCHIPELAGO else Vector2.ZERO
 	for band in [6.0, 9.0, 14.0]:
-		for r in range(900):
-			if not v.is_empty():
-				break
-			var x: int = jround_(dxa * r)
-			var z: int = jround_(dza * r)
-			if coast_dist(x, z) > band:
-				continue
-			var h: int = height_at(x, z)
-			if h < SEA + 1:
-				continue
-			var best = null
-			for k in range(16):
-				var aa: float = k * PI / 8.0
-				var cxr: float = cos(aa)
-				var czr: float = sin(aa)
-				for dd in range(1, 15):
-					if height_at(jround_(x + cxr * dd), jround_(z + czr * dd)) < SEA:
-						if best == null or dd < best["d"]:
-							best = {"d": dd, "dx": cxr, "dz": czr}
-						break
-			if best != null:
-				v = [x, h, z, atan2(-best["dx"], -best["dz"])]
 		if not v.is_empty():
 			break
+		if ARCHIPELAGO:
+			# espirala a partir do centro: anel a anel, o primeiro ponto valido e o mais perto do centro
+			for r in range(0, 160):
+				var nk: int = 1 if r == 0 else maxi(8, floori(TAU * r))
+				for k in range(nk):
+					var a: float = TAU * float(k) / float(nk)
+					v = _spawn_at(jround_(c0.x + cos(a) * r), jround_(c0.y + sin(a) * r), band)
+					if not v.is_empty():
+						break
+				if not v.is_empty():
+					break
+		else:
+			for r in range(900):
+				v = _spawn_at(jround_(dxa * r), jround_(dza * r), band)
+				if not v.is_empty():
+					break
 	if v.is_empty():
-		v = [0, maxi(height_at(0.0, 0.0), SEA), 0, 0.0]
+		var fx: int = jround_(c0.x)
+		var fz: int = jround_(c0.y)
+		v = [fx, maxi(height_at(float(fx), float(fz)), SEA), fz, 0.0]
 	spawn_cache = v
 	spawn_seed = JsNoise.seed
 	return v
+
+
+## Ponto valido de spawn: terra a no maximo `band` da costa, com agua perto. Vazio = nao serve.
+static func _spawn_at(x: int, z: int, band: float) -> Array:
+	if coast_dist(x, z) > band:
+		return []
+	var h: int = height_at(x, z)
+	if h < SEA + 1:
+		return []
+	var best = null
+	for k in range(16):
+		var aa: float = k * PI / 8.0
+		var cxr: float = cos(aa)
+		var czr: float = sin(aa)
+		for dd in range(1, 15):
+			if height_at(jround_(x + cxr * dd), jround_(z + czr * dd)) < SEA:
+				if best == null or dd < best["d"]:
+					best = {"d": dd, "dx": cxr, "dz": czr}
+				break
+	if best == null:
+		return []
+	return [x, h, z, atan2(-best["dx"], -best["dz"])]
 
 
 static func jround_(v: float) -> int:
