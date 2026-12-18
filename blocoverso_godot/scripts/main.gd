@@ -54,6 +54,9 @@ var hud_layer: CanvasLayer
 var cur: Dictionary = {}        # entrada do mundo em jogo (id, nome, seed, arquivo)
 var in_world: bool = false
 var paused: bool = false
+var pano: World                 # cenario girando atras do titulo (so no menu)
+var pano_c: Vector3 = Vector3.ZERO
+var pano_t: float = 0.0
 
 
 func _ready() -> void:
@@ -71,7 +74,7 @@ func _ready() -> void:
 	add_child(ml)
 	menu = Menu.new()
 	ml.add_child(menu)
-	menu.setup(mono_reg, mono_bold)
+	menu.setup()
 	menu.play_requested.connect(_start_world)
 	menu.resume_requested.connect(_resume)
 	menu.exit_requested.connect(_leave_world)
@@ -79,6 +82,7 @@ func _ready() -> void:
 	_set_hud(false)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	menu.show_main()
+	_start_panorama()
 
 
 func _notification(what: int) -> void:
@@ -86,8 +90,45 @@ func _notification(what: int) -> void:
 		_save()
 
 
+## Cenario atras do titulo: um mundo de demonstracao com a camera girando em volta, como o panorama do Minecraft.
+const PANO_SEED := 31337
+
+func _start_panorama() -> void:
+	_stop_panorama()
+	JsNoise.seed = PANO_SEED
+	Gen.island = false
+	Gen.reset_caches()
+	var s: Array = Gen.find_spawn()
+	pano_c = Vector3(float(s[0]) + 0.5, float(s[1]) + 2.0, float(s[2]) + 0.5)
+	pano = World.new()
+	add_child(pano)
+	pano.mat_water.set_shader_parameter("sky_color", Color(0.53, 0.77, 1.0))
+	pano_t = 0.0
+
+
+func _stop_panorama() -> void:
+	if pano != null:
+		remove_child(pano)
+		pano.free()
+		pano = null
+
+
+func _panorama_frame(dt: float) -> void:
+	if pano == null:
+		return
+	pano_t += dt
+	water_time += dt
+	pano.mat_water.set_shader_parameter("time", water_time)
+	pano.mat_leaves.set_shader_parameter("time", water_time)
+	pano.update(pano_c.x, pano_c.z, 3, 4, 4)
+	var a: float = pano_t * 0.05
+	camera.position = pano_c + Vector3(cos(a) * 24.0, 10.0, sin(a) * 24.0)
+	camera.look_at(pano_c + Vector3(0.0, -1.0, 0.0), Vector3.UP)
+
+
 ## Entra num mundo: carrega o save (ou comeca um novo), gera em volta do jogador e tira o menu.
 func _start_world(entry: Dictionary) -> void:
+	_stop_panorama()
 	cur = entry
 	var sd: Dictionary = Saves.data(entry)
 	# edicoes de outro layout de mundo cairiam no lugar errado: guarda backup e zera
@@ -144,6 +185,7 @@ func _leave_world() -> void:
 	env_ref.fog_depth_end = 90.0
 	_set_hud(false)
 	menu.show_main()
+	_start_panorama()
 
 
 func _pause() -> void:
@@ -590,7 +632,10 @@ func _splash(x: float, y: float, z: float, s: float) -> void:
 
 # ---------------------------------------------------------------- quadro
 func _process(delta: float) -> void:
-	if not in_world or paused:
+	if not in_world:
+		_panorama_frame(minf(0.1, delta))
+		return
+	if paused:
 		return
 	var dt: float = minf(0.1, delta)
 	var captured: bool = Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
