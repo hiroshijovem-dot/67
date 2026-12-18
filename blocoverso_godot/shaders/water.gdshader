@@ -47,7 +47,7 @@ void vertex() {
 	if (w_top > 0.5) {
 		// so a altura vai no vertice (silhueta); a normal das ondas e calculada por pixel
 		float deep = 0.25 + 0.75 * COLOR.a;
-		w_amp = (0.05 + 0.12 * deep) * UV2.y * (1.0 + 0.6 * wind);
+		w_amp = (0.10 + 0.30 * deep) * UV2.y * (1.0 + 0.6 * wind);
 		float h;
 		vec2 g;
 		long_wave(wp.xz, time, h, g);
@@ -64,7 +64,7 @@ void fragment() {
 		float h;
 		vec2 gl;
 		long_wave(w_pos.xz, time, h, gl);
-		vec3 nl = vec3(-w_amp * 0.5 * gl.x, 1.0, -w_amp * 0.5 * gl.y);
+		vec3 nl = vec3(-w_amp * 2.0 * gl.x, 1.0, -w_amp * 2.0 * gl.y);
 		// ondulacao fina, so perto (de longe vira media e some)
 		vec2 gr;
 		ripple(w_pos.xz, time, gr);
