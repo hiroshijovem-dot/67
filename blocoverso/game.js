@@ -1060,6 +1060,7 @@ function physics(dt) {
     p.vy = Math.max(-3, Math.min(3.2, p.vy));
   } else {
     p.vy -= (DIM === 'moon' ? 6 : 28) * dt;
+    if (kite.on && weather.wind > 0.5 && p.vy < -4) p.vy = -4;   // pipa segura no vento forte
     if (p.vy < -40) p.vy = -40;
     if (keys.Space && p.onGround) { p.vy = DIM === 'moon' ? 9.5 : 8.6; p.onGround = false; }
   }
@@ -1388,6 +1389,7 @@ document.addEventListener('keydown', e => {
   if (e.code === 'KeyF') { player.fly = !player.fly; player.vy = 0; }
   if (e.code === 'KeyE') { openInv(); return; }
   if (e.code === 'KeyG') { cycleWeather(); return; }
+  if (e.code === 'KeyK') { toggleKite(); return; }
   if (e.code === 'KeyM') { settings.sound = muted; applySettings(true); }
   if (e.code === 'KeyB' && DIM === 'moon') { switchDim('earth'); nameEl.textContent = 'De volta à Terra!'; nameEl.style.opacity = 1; nameTimer = 2.4; }
   if (e.code.startsWith('Digit')) { const n = +e.code.slice(5); if (n >= 0 && n <= 9) selectSlot(n === 0 ? 9 : n - 1); }
@@ -1426,6 +1428,7 @@ const TIPS = [
   'Os Sombrinhos só vivem no escuro das cavernas.',
   'Aperte E para abrir o inventário. Quebrar blocos enche, colocar gasta.',
   'Aperte G para mudar o clima: chuva, vento e tempestade.',
+  'Com vento forte, aperte K para soltar a pipa: ela segura sua queda.',
   'Diamantes ficam bem fundo, perto do fundo das cavernas.',
 ];
 byId('menuearth').addEventListener('click', () => { switchDim('earth'); startPlay(); });
@@ -2091,6 +2094,58 @@ function updateWeather(dt, now) {
   if (playing && DIM === 'earth' && weather.wind > 0.45 && particles.length < 380 && Math.random() < dt * (weather.wind - 0.4) * 14) spawnLeaf();
 }
 
+// ---------------------------------------------------------------- pipa no vento
+// a pipa sobe e voa a favor do vento; no vento forte ela segura o jogador (cai devagar, como paraquedas)
+const kite = { on: false, pos: new THREE.Vector3(), t: 0 };
+const kiteGroup = new THREE.Group(); scene.add(kiteGroup); kiteGroup.visible = false;
+{
+  const geo = new THREE.BufferGeometry();
+  const pts = { t: [0, 0.55, 0], r: [0.42, 0, 0], b: [0, -0.55, 0], l: [-0.42, 0, 0], c: [0, 0, 0] };
+  const tris = [['t', 'r', 'c'], ['r', 'b', 'c'], ['b', 'l', 'c'], ['l', 't', 'c']];
+  const cols = [[1.0, 0.37, 0.64], [1.0, 0.82, 0.24], [0.23, 0.65, 1.0], [0.48, 0.88, 0.48]];
+  const V = [], C = [];
+  tris.forEach((tr, i) => { for (const k of tr) { V.push(...pts[k]); C.push(...cols[i]); } });
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(V, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+  geo.computeVertexNormals();
+  kiteGroup.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })));
+  const tailMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  for (let i = 0; i < 4; i++) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.06), tailMat);
+    m.position.set(0, -0.7 - i * 0.22, 0); kiteGroup.add(m);
+  }
+}
+const kiteStringGeo = new THREE.BufferGeometry();
+const kiteStringPos = new Float32Array(6);
+kiteStringGeo.setAttribute('position', new THREE.BufferAttribute(kiteStringPos, 3));
+const kiteString = new THREE.Line(kiteStringGeo, new THREE.LineBasicMaterial({ color: 0x333333 }));
+kiteString.frustumCulled = false; kiteString.visible = false; scene.add(kiteString);
+function toggleKite() {
+  if (!kite.on && weather.wind < 0.2) { nameEl.textContent = 'Sem vento para a pipa'; nameEl.style.opacity = 1; nameTimer = 1.8; return; }
+  kite.on = !kite.on;
+  if (kite.on) kite.pos.set(player.x + 2, player.y + 6, player.z);
+  nameEl.textContent = kite.on ? 'Pipa no ar! No vento forte ela segura sua queda.' : 'Pipa recolhida';
+  nameEl.style.opacity = 1; nameTimer = 2.2;
+}
+function updateKite(dt) {
+  const show = kite.on && playing && DIM === 'earth';
+  kiteGroup.visible = show; kiteString.visible = show;
+  if (!show) return;
+  const hx = player.x, hy = player.y + EYE - 0.25, hz = player.z, W = weather.wind;
+  // a pipa fica a favor do vento: mais longe e mais alta quanto mais forte o vento
+  const dist = 3 + 12 * W, alt = 2 + 22 * W;
+  const tx = hx + weather.dirX * dist, ty = hy + alt, tz = hz + weather.dirZ * dist;
+  const k = Math.min(1, dt * 2.2);
+  kite.pos.x += (tx - kite.pos.x) * k; kite.pos.y += (ty - kite.pos.y) * k; kite.pos.z += (tz - kite.pos.z) * k;
+  kite.t += dt;
+  kiteGroup.position.copy(kite.pos);
+  kiteGroup.lookAt(hx, hy, hz);
+  kiteGroup.rotateZ(Math.sin(kite.t * 3) * 0.15 * (0.3 + W));
+  kiteStringPos[0] = hx; kiteStringPos[1] = hy; kiteStringPos[2] = hz;
+  kiteStringPos[3] = kite.pos.x; kiteStringPos[4] = kite.pos.y; kiteStringPos[5] = kite.pos.z;
+  kiteStringGeo.attributes.position.needsUpdate = true;
+}
+
 // ---------------------------------------------------------------- viagem a Lua (cutscene)
 const cs = { on: false, t: 0, built: false, starting: false, ending: false };
 const CS_LEN = 15;
@@ -2306,6 +2361,7 @@ function frame(now) {
   updateFireflies(now / 1000);
   updateClouds(playing ? dt : dt * 0.3);
   updateWeather(playing ? dt : dt * 0.3, now);
+  updateKite(dt);
 
   camera.position.set(player.x, player.y + EYE, player.z);
   if (shake > 0) { camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake; shake = Math.max(0, shake - dt * 1.6); }
@@ -2333,7 +2389,7 @@ function frame(now) {
   if (nameTimer > 0 && (nameTimer -= dt) <= 0) nameEl.style.opacity = 0;
   coordsEl.textContent = 'X ' + player.x.toFixed(1) + '  Y ' + player.y.toFixed(1) + '  Z ' + player.z.toFixed(1);
   const bioTxt = DIM === 'moon' ? 'Lua' : WEATHERS[weather.idx].name + ' · ' + BIO_NAME[curBio];
-  modeEl.textContent = bioTxt + (player.fly ? ' · Voando' : (player.inWater ? ' · Nadando' : ''));
+  modeEl.textContent = bioTxt + (player.fly ? ' · Voando' : (player.inWater ? ' · Nadando' : '')) + (kite.on ? ' · Pipa' : '');
   waterU.uTime.value = now / 1000;
   if (cs.on) { updateCutscene(dt); renderer.render(cs.scene, cs.cam); }
   else renderer.render(scene, camera);
@@ -2366,6 +2422,6 @@ function init() {
   loadingEl.style.display = 'none';
 }
 // permite que testes automatizados abram o jogo sem clique
-window.__blocoverso = { cs, startMoonTrip, setAscent: v => { ascent = v; }, player, startPlay, getBlock, setBlock, chunks, mobs, addMob, setTime: t => { timeOfDay = t; }, switchDim, favelaZone, riverBridge, riverX, moonH, findSpawn, heightAt, coastDist, getDim: () => DIM, rings, particles, splash, weather, inv, getHot: () => HOTBAR, biomeAt, oreAt, setWeather, openInv, closeInv, addItem, takeItem, invCount, getTarget: () => target, doBreak, doPlace, BIO_NAME, WEATHERS, TREE_CHANCE, genChunk };
+window.__blocoverso = { cs, startMoonTrip, setAscent: v => { ascent = v; }, player, startPlay, getBlock, setBlock, chunks, mobs, addMob, setTime: t => { timeOfDay = t; }, switchDim, favelaZone, riverBridge, riverX, moonH, findSpawn, heightAt, coastDist, getDim: () => DIM, rings, particles, splash, weather, inv, getHot: () => HOTBAR, biomeAt, oreAt, setWeather, openInv, closeInv, addItem, takeItem, invCount, getTarget: () => target, doBreak, doPlace, BIO_NAME, WEATHERS, TREE_CHANCE, genChunk, kite, toggleKite };
 setTimeout(init, 30);
 })();
