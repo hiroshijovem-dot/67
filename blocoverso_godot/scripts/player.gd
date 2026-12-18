@@ -77,9 +77,9 @@ static func swell(px: float, pz: float, t: float, amp: float) -> float:
 	return amp * (seg * (u1 * u1 * u1 - 0.25) + 0.4 * (u2 * u2 * u2 - 0.25))
 
 
-## Amplitude da onda no ponto: depende da profundidade da coluna de agua e do bioma (rugosidade).
+## Amplitude da onda no ponto: igual ao shader, que interpola entre os cantos do bloco. Cada canto usa
+## a media das 4 colunas em volta dele (profundidade e rugosidade), como a malha faz com os vertices.
 func wave_amp(px: float, pz: float) -> float:
-	var depth: int = 0
 	var bx: int = floori(px)
 	var bz: int = floori(pz)
 	# igual ao shader: perto da terra a agua fica parada
@@ -87,12 +87,39 @@ func wave_amp(px: float, pz: float) -> float:
 		for dz in range(-1, 2):
 			if Blk.is_opaque(world.get_block(bx + dx, Gen.SEA, bz + dz)):
 				return 0.0
-	while depth < 10 and world.get_block(bx, Gen.SEA - depth, bz) == Blk.WATER:
-		depth += 1
-	var dd: float = minf(1.0, float(depth) / 6.0)
+	var fx: float = px - float(bx)
+	var fz: float = pz - float(bz)
+	var a00: float = _amp_canto(bx, bz)
+	var a10: float = _amp_canto(bx + 1, bz)
+	var a01: float = _amp_canto(bx, bz + 1)
+	var a11: float = _amp_canto(bx + 1, bz + 1)
+	return lerpf(lerpf(a00, a10, fx), lerpf(a01, a11, fx), fz)
+
+
+## Amplitude num canto (cx, cz) do bloco: media das 4 colunas de (cx - 1 .. cx, cz - 1 .. cz).
+func _amp_canto(cx: int, cz: int) -> float:
+	var rough: float = 0.0
+	var prof: float = 0.0
+	for ox in range(-1, 1):
+		for oz in range(-1, 1):
+			rough += Mesher.SEA_ROUGH[Gen.sea_bio_at(cx + ox, cz + oz)]
+			prof += float(_profundidade_col(cx + ox, cz + oz))
+	rough *= 0.25
+	var dd: float = minf(1.0, prof * 0.25 / 6.0)
 	var deep: float = 0.25 + 0.75 * dd
-	var rough: float = Mesher.SEA_ROUGH[Gen.sea_bio_at(bx, bz)]
 	return (0.45 + 0.55 * deep) * rough
+
+
+## Blocos de agua de uma coluna, a partir do nivel do mar (ate 10), como a malha conta.
+func _profundidade_col(cx: int, cz: int) -> int:
+	if world.get_block(cx, Gen.SEA, cz) != Blk.WATER:
+		return 0
+	var n: int = 0
+	var yy: int = Gen.SEA
+	while yy >= 0 and n < 10 and world.get_block(cx, yy, cz) == Blk.WATER:
+		n += 1
+		yy -= 1
+	return n
 
 
 ## Topo da coluna de agua em volta do jogador, sem onda. A malha abaixa a crista em 0.12,
