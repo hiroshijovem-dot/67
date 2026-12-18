@@ -1,15 +1,17 @@
 shader_type spatial;
-// Nuvens em blocos: um plano grande acima do mundo, com celulas quadradas.
-// O padrao e calculado em coordenadas do mundo (nao do plano), entao o plano pode seguir o jogador
+// Nuvens macias, tipo fumaca: ruido fractal deformado por ele mesmo (domain warp), que forma fiapos
+// e bordas irregulares. Sombra falsa: o lado voltado para o sol fica mais claro.
+// O padrao vem das coordenadas do mundo (nao do plano), entao o plano pode seguir o jogador
 // sem as nuvens deslizarem. O vento empurra o padrao com o tempo.
 render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled;
 
 uniform float time = 0.0;
-uniform float wind = 1.6;          // blocos por segundo
-uniform float cell = 11.0;         // tamanho de cada bloco de nuvem, em blocos do mundo
-uniform float cover = 0.58;        // quanto mais alto, menos nuvem
+uniform float wind = 2.0;          // blocos por segundo
+uniform float scale = 0.022;       // tamanho das nuvens (menor = nuvens maiores)
+uniform float cover = 0.55;        // quanto mais alto, menos ceu coberto
+uniform float softness = 0.28;     // largura da borda macia
 uniform vec4 cloud_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
-uniform vec4 shade_color : source_color = vec4(0.9, 0.94, 0.98, 1.0);
+uniform vec4 shade_color : source_color = vec4(0.68, 0.76, 0.86, 1.0);
 
 varying vec3 wpos;
 
@@ -25,25 +27,37 @@ float vnoise(vec2 p) {
 		mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
 }
 
+float fbm(vec2 p) {
+	float v = 0.0;
+	float a = 0.5;
+	for (int i = 0; i < 4; i++) {
+		v += a * vnoise(p);
+		p = p * 2.03 + vec2(1.7, 9.2);
+		a *= 0.5;
+	}
+	return v;
+}
+
+// densidade da nuvem: o ruido empurra a si mesmo, o que faz os fiapos de fumaca
+float dens(vec2 p) {
+	vec2 q = vec2(fbm(p), fbm(p + vec2(5.2, 1.3)));
+	return fbm(p + 1.8 * q);
+}
+
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
 void fragment() {
-	vec2 p = wpos.xz + vec2(time * wind, time * wind * 0.35);
-	vec2 c = floor(p / cell);
-	// densidade por celula: ruido suave entre celulas vizinhas (as nuvens formam manchas)
-	float n = vnoise(c * 0.22) * 0.65 + vnoise(c * 0.61 + 5.0) * 0.35;
-	// bordas da nuvem macias na densidade, mas o corte entre celulas continua em blocos
-	float on = smoothstep(cover - 0.03, cover + 0.03, n);
-	if (on < 0.02) {
+	vec2 p = (wpos.xz + vec2(time * wind, time * wind * 0.4)) * scale;
+	float d = dens(p);
+	// sombra falsa: onde a densidade sobe na direcao do sol, a nuvem fica mais escura
+	float d_sun = dens(p + vec2(-0.05, 0.08));
+	float lit = clamp((d - d_sun) * 3.0 + 0.6, 0.0, 1.0);
+	float a = smoothstep(cover - softness * 0.5, cover + softness * 0.5, d);
+	if (a < 0.01) {
 		discard;
 	}
-	// cada bloco tem um brilho proprio (sutil) e uma borda levemente mais escura, sem linhas fortes
-	vec2 fr = fract(p / cell);
-	float edge = min(min(fr.x, 1.0 - fr.x), min(fr.y, 1.0 - fr.y));
-	float grid = smoothstep(0.0, 0.03, edge);
-	vec3 base = mix(shade_color.rgb, cloud_color.rgb, grid);
-	ALBEDO = base * (0.94 + 0.06 * hash(c));
-	ALPHA = on * 0.9;
+	ALBEDO = mix(shade_color.rgb, cloud_color.rgb, lit);
+	ALPHA = a * 0.9;
 }
