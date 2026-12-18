@@ -6,11 +6,10 @@ const RD := 4
 const LOOK := 0.0022
 const HOT_DEFAULT := [1, 2, 3, 4, 5, 7, 9, 11, 6, 14]
 const SEA_NAMES := ["Mar tropical", "Mar temperado", "Mar frio"]
-## Teste: so uma ilha de areia no mar (para ajustar a agua). false = mundo normal, com arquipelago.
+## Teste: so uma ilha de areia no mar (para ajustar a agua). false = mundo normal (uma ilha grande).
 const ISLAND_TEST := false
 ## Etiqueta do layout do mundo. Edicoes de saves com outra etiqueta (ex.: do continente) sao guardadas em backup.
-const WORLD_TAG := "arquipelago"
-const BACKUP_PATH := "user://blocoverso_godot_antes_arquipelago.json"
+const WORLD_TAG := "ilha"
 const SHADER_DIFF := "shader_type canvas_item;\nuniform sampler2D screen_tex : hint_screen_texture, filter_nearest;\nvoid fragment() {\n\tvec3 bg = texture(screen_tex, SCREEN_UV).rgb;\n\tCOLOR = vec4(abs(bg - vec3(1.0)), 1.0);\n}\n"
 
 var world: World
@@ -159,7 +158,7 @@ func _start_world(entry: Dictionary) -> void:
 	var sd: Dictionary = Saves.data(entry)
 	# edicoes de outro layout de mundo cairiam no lugar errado: guarda backup e zera
 	if sd.get("world", "") != WORLD_TAG and sd.get("edits") is Dictionary and not sd["edits"].is_empty():
-		_backup_save(sd)
+		_backup_save(sd, str(entry["id"]))
 		sd["edits"] = {}
 	seed_val = int(entry["seed"])
 	JsNoise.seed = seed_val
@@ -862,8 +861,9 @@ func _pick() -> void:
 
 
 # ---------------------------------------------------------------- salvamento
-func _backup_save(sd: Dictionary) -> void:
-	var f := FileAccess.open(BACKUP_PATH, FileAccess.WRITE)
+## Backup por mundo (o id do save entra no nome), para um backup nao apagar o de outro mundo.
+func _backup_save(sd: Dictionary, id: String) -> void:
+	var f := FileAccess.open("user://backup_mundo_%s.json" % id.validate_filename(), FileAccess.WRITE)
 	if f != null:
 		f.store_string(JSON.stringify(sd))
 		f.close()

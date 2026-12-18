@@ -9,7 +9,8 @@ const SEA := 22
 const DECK := 23
 const CONT_R := 430.0
 ## Arquipelago: em vez de um continente, cada celula de ARCH_CELL blocos tem ou nao uma ilha.
-const ARCHIPELAGO := true
+## Desligado: o mundo e uma ilha grande e unica (continente de raio CONT_R no meio do mar).
+const ARCHIPELAGO := false
 const ARCH_CELL := 170.0
 const LAVA_Y := 7
 const BR_STEP := 120
