@@ -5,27 +5,18 @@ extends Node3D
 
 ## Um pixel da pele = 1/32 da altura do personagem. Ele tem 1.8 bloco de altura, como o jogador.
 const ESC := 1.8 / 32.0
-const COR_PELE := Color8(217, 162, 126)
-## Rosto (frente da cabeca) no estilo classico do Steve do Minecraft: cada letra e um pixel do 8x8.
-## H cabelo, S pele, W branco do olho, I iris azul, N sombra do nariz, L boca.
+const COR_PELE := Color8(190, 124, 92)
+## Rosto (frente da cabeca): 64 cores (8x8), amostradas da foto de referencia, linha a linha.
 const ROSTO := [
-	"HHHHHHHH",
-	"HHSSSSHH",
-	"SSSSSSSS",
-	"SWISSIWS",
-	"SIISSIIS",
-	"SSSNNSSS",
-	"SSLLLLSS",
-	"SSSSSSSS",
+	"23190c", "27190d", "271a0c", "271a0c", "1f130a", "1e1406", "271a0d", "25180c",
+	"24190c", "29180c", "26190a", "2b1e0f", "332315", "342315", "2a180c", "27190d",
+	"26190b", "9b7867", "a27b6d", "aa8277", "a37b6f", "a37a6d", "8f6251", "2d1e0f",
+	"926f62", "9b7466", "966e61", "946c61", "886455", "a27867", "865b49", "845b4a",
+	"9b7266", "dae0ef", "46317b", "9b6c62", "a07868", "47337e", "dae1f0", "926e63",
+	"835944", "946d60", "9f746b", "5b392f", "5c392c", "a27869", "845b49", "6e4835",
+	"7e513d", "815340", "663c30", "653c32", "663b31", "643d30", "754f38", "704a38",
+	"5b3d2a", "603c29", "6a4733", "6d4835", "6c4835", "6e4935", "6f4936", "6a4a34"
 ]
-const ROSTO_COR := {
-	"H": Color8(59, 36, 21),
-	"S": Color8(217, 162, 126),
-	"W": Color8(242, 242, 242),
-	"I": Color8(63, 111, 179),
-	"N": Color8(185, 128, 94),
-	"L": Color8(122, 66, 50),
-}
 const COR_CABELO := Color8(58, 36, 22)
 const COR_CAMISA := Color8(44, 170, 176)
 const COR_CALCA := Color8(64, 54, 160)
@@ -178,12 +169,12 @@ func _pele() -> ImageTexture:
 	img.fill_rect(Rect2i(8, 0, 8, 8), COR_CABELO)
 	img.fill_rect(Rect2i(24, 8, 8, 8), COR_CABELO)
 	img.fill_rect(Rect2i(0, 8, 24, 2), COR_CABELO)
-	# rosto (frente): cada pixel do 8x8 recebe a cor do seu desenho (estilo Minecraft),
-	# um pouco mais claro para bater com a luz do jogo (que deixa a cena ~20% mais escura)
+	# rosto (frente): cada pixel recebe a cor da grade amostrada da foto, um pouco mais clara
+	# (a foto tem sombra e a nossa luz deixa a cena ~20% mais escura)
 	for r in range(8):
 		for c in range(8):
-			var k: Color = ROSTO_COR[ROSTO[r][c]]
-			img.set_pixel(8 + c, 8 + r, Color(minf(k.r * 1.3, 1.0), minf(k.g * 1.3, 1.0), minf(k.b * 1.3, 1.0)))
+			var k: Color = Color.html("#" + ROSTO[r * 8 + c])
+			img.set_pixel(8 + c, 8 + r, Color(minf(k.r * 1.2, 1.0), minf(k.g * 1.2, 1.0), minf(k.b * 1.2, 1.0)))
 	# corpo: camisa
 	img.fill_rect(Rect2i(16, 16, 24, 16), COR_CAMISA)
 	# bracos: manga curta de camisa (as 8 linhas do topo); o resto do braco e pele
