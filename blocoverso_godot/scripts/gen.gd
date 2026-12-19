@@ -878,7 +878,7 @@ static func gen_chunk(cx: int, cz: int, edits: Dictionary) -> ChunkData:
 			var wx: int = bx + x
 			var wz: int = bz + z
 			var sb: int = sea_bio_at(wx, wz)
-			if h < SEA and sb == 0 and h >= SEA - 10 and h <= SEA - 2 and JsNoise.vnoise(wx * 0.06 + 70.0, wz * 0.06 + 70.0) > 0.55 and JsNoise.hash2(wx * 13 + 1, wz * 7 + 3) < 0.5:
+			if h < SEA and sb == 0 and h >= SEA - 16 and h <= SEA - 2 and JsNoise.vnoise(wx * 0.06 + 70.0, wz * 0.06 + 70.0) > 0.42 and JsNoise.hash2(wx * 13 + 1, wz * 7 + 3) < 0.8:
 				var nc: int = 1 + floori(JsNoise.hash2(wx + 5, wz * 3 + 9) * 3.0)
 				for k in range(1, nc + 1):
 					data[cidx(x, h + k, z)] = [Blk.TPINK, Blk.TYELLOW, Blk.TBLUE, Blk.TGREEN][floori(JsNoise.hash2(wx * 3 + k, wz + 11) * 4.0)]
