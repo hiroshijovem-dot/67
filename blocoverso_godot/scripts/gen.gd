@@ -1015,7 +1015,7 @@ static func gen_chunk(cx: int, cz: int, edits: Dictionary) -> ChunkData:
 			var ah: int = algae_height(bx + x, bz + z, h)
 			for y in range(h + 1, mini(SEA - 1, h + ah) + 1):
 				data[cidx(x, y, z)] = Blk.ALGA
-			# vida do mar por bioma: kelp no temperado, icebergs no frio longe da costa
+			# vida do mar por bioma: so kelp no temperado (sem icebergs)
 			var wx: int = bx + x
 			var wz: int = bz + z
 			var sb: int = sea_bio_at(wx, wz)
@@ -1023,10 +1023,6 @@ static func gen_chunk(cx: int, cz: int, edits: Dictionary) -> ChunkData:
 				var kh: int = mini(SEA - 2 - h, 5 + floori(JsNoise.hash2(wx + 3, wz + 17) * 7.0))
 				for k in range(1, kh + 1):
 					data[cidx(x, h + k, z)] = Blk.ALGA
-			if sb == 2 and coast_dist(wx, wz) < -40.0 and JsNoise.vnoise(wx * 0.025 + 210.0, wz * 0.025 + 210.0) > 0.7 and JsNoise.hash2(wx * 17 + 4, wz * 19 + 2) < 0.6:
-				var ik: int = 2 + floori(JsNoise.hash2(wx + 9, wz + 4) * 4.0)
-				for y in range(maxi(h + 1, SEA - 3), mini(SEA + ik, CH)):
-					data[cidx(x, y, z)] = Blk.GELO
 	# arvores (deterministicas, atravessam bordas de chunk)
 	for tz in range(bz - 2, bz + CS + 2):
 		for tx in range(bx - 2, bx + CS + 2):
