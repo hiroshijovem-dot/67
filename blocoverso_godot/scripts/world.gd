@@ -16,6 +16,9 @@ var edits_dirty: bool = false
 # threads: uma para o terreno (Gen.gen_chunk), outra para as malhas (Mesher.build).
 # Cada pedido leva um numero de serie; resposta de pedido que ja nao vale e descartada.
 var _mutex := Mutex.new()        # protege as filas, as respostas e _quit
+# geracao e montagem usam caches estaticos (Gen, Mesher): so uma por vez, seja na thread ou no quadro principal
+var _gen_mutex := Mutex.new()
+var _mesh_mutex := Mutex.new()
 var _gsem := Semaphore.new()     # um sinal por pedido de terreno, e um para encerrar
 var _msem := Semaphore.new()     # o mesmo, para as malhas
 var _gthread: Thread
@@ -270,6 +273,7 @@ func update(px: float, pz: float, rd: int, max_gen: int, max_mesh: int) -> void:
 func load_now(px: float, pz: float, rd: int) -> void:
 	var pcx: int = floori(px) >> 4
 	var pcz: int = floori(pz) >> 4
+	_gen_mutex.lock()
 	for o in offsets:
 		if absi(o.x) > rd or absi(o.y) > rd:
 			continue
@@ -278,6 +282,7 @@ func load_now(px: float, pz: float, rd: int) -> void:
 			continue
 		_gasked.erase(k)   # um pedido antigo desse chunk nao vale mais
 		chunks[k] = Gen.gen_chunk(k.x, k.y, edits)
+	_gen_mutex.unlock()
 
 
 ## Monta na hora, no quadro principal, as malhas em volta do ponto. So no inicio, antes do primeiro quadro.
@@ -292,7 +297,10 @@ func build_now(px: float, pz: float, rd: int) -> void:
 		if cd == null or (cd.built and not cd.dirty) or not _has_neighbors(k):
 			continue
 		_masked.erase(k)   # um pedido de malha desse chunk nao vale mais
-		_attach(cd, Mesher.build(_snapshot(cd)))
+		_mesh_mutex.lock()
+		var parts: Array = Mesher.build(_snapshot(cd))
+		_mesh_mutex.unlock()
+		_attach(cd, parts)
 
 
 func _has_neighbors(k: Vector2i) -> bool:
@@ -328,7 +336,9 @@ func _gen_worker() -> void:
 		if job.is_empty():
 			continue   # pedido descartado enquanto esperava
 		var k: Vector2i = job[0]
+		_gen_mutex.lock()
 		var cd: ChunkData = Gen.gen_chunk(k.x, k.y, job[2])
+		_gen_mutex.unlock()
 		_mutex.lock()
 		_gdone.append([k, job[1], cd])
 		_mutex.unlock()
@@ -348,7 +358,9 @@ func _mesh_worker() -> void:
 		_mutex.unlock()
 		if job.is_empty():
 			continue
+		_mesh_mutex.lock()
 		var parts: Array = Mesher.build(job[2])
+		_mesh_mutex.unlock()
 		_mutex.lock()
 		_mdone.append([job[0], job[1], parts])
 		_mutex.unlock()

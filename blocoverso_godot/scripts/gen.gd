@@ -49,6 +49,7 @@ const ISLAND_R := 20.0
 static func reset_caches() -> void:
 	cache_lock.lock()
 	fav_cache.clear()
+	casa_cache.clear()
 	bridge_cache.clear()
 	spawn_cache = []
 	spawn_seed = -1
@@ -643,6 +644,115 @@ static func _arbusto(data: PackedByteArray, bx: int, bz: int, tx: int, tz: int, 
 	_setv(data, bx, bz, tx, gh + 2, tz, Blk.LEAVES, false)
 
 
+# ---------------------------------------------------------------- casinhas
+## Casinha de madeira 5x5 de paredes, com porta, janelas, lampada e telhado de tijolo. Uma zona de
+## CASA_Z blocos sorteia (ou nao) uma casinha; so nasce em planicie ou floresta, longe da praia e
+## sem encostar numa favela. A casa cabe numa zona, entao cada chunk so precisa olhar as zonas em volta.
+const CASA_Z := 40
+const CASA_CHANCE := 0.14
+const CASA_BAND_LO := 20
+const CASA_LADO := 5
+static var casa_cache: Dictionary = {}
+
+
+static func casa_zone(zx: int, zz: int):
+	var k := Vector2i(zx, zz)
+	cache_lock.lock()
+	var known: bool = casa_cache.has(k)
+	var hit = casa_cache.get(k)
+	cache_lock.unlock()
+	if known:
+		return hit
+	var out = null
+	if JsNoise.hash2(zx * 41 + 17, zz * 59 + 3) < CASA_CHANCE:
+		out = _casa_em(zx, zz)
+	cache_lock.lock()
+	casa_cache[k] = out
+	cache_lock.unlock()
+	return out
+
+
+## Acha o lugar da casinha da zona: terreno parecido nas 25 colunas, longe da praia e de favelas.
+static func _casa_em(zx: int, zz: int):
+	var span: int = CASA_Z - CASA_LADO - 8
+	var ox: int = zx * CASA_Z + 4 + floori(JsNoise.hash2(zx * 13 + 1, zz * 7 + 5) * float(span))
+	var oz: int = zz * CASA_Z + 4 + floori(JsNoise.hash2(zx * 3 + 9, zz * 11 + 2) * float(span))
+	var lado: int = CASA_LADO
+	if coast_dist(float(ox + 2), float(oz + 2)) < CASA_BAND_LO:
+		return null
+	var bio: int = biome_at(float(ox + 2), float(oz + 2))
+	if bio != BIO_PLAINS and bio != BIO_FOREST:
+		return null
+	# a base fica na coluna mais alta; a diferenca de altura entre as colunas nao pode ser grande
+	var hmin: int = 999
+	var hmax: int = -999
+	for dz in range(lado):
+		for dx in range(lado):
+			var h: int = height_at(ox + dx, oz + dz)
+			hmin = mini(hmin, h)
+			hmax = maxi(hmax, h)
+	if hmax - hmin > 3 or hmin < SEA + 4 or hmax >= CH - 12:
+		return null
+	for fz in range(floori(float(oz) / FAV_Z), floori(float(oz + lado - 1) / FAV_Z) + 1):
+		for fx in range(floori(float(ox) / FAV_Z), floori(float(ox + lado - 1) / FAV_Z) + 1):
+			if favela_zone(fx, fz) != null:
+				return null
+	return {"ox": ox, "oz": oz, "base": hmax, "lado": lado, "porta": floori(JsNoise.hash2(zx * 23 + 4, zz * 17 + 8) * 4.0)}
+
+
+## Poe as casinhas que tocam este chunk. Cada parte escreve so o que cai dentro do chunk.
+static func place_casas(data: PackedByteArray, bx: int, bz: int) -> void:
+	for zz in range(floori(float(bz - CASA_LADO - 2) / CASA_Z), floori(float(bz + CS + 2) / CASA_Z) + 1):
+		for zx in range(floori(float(bx - CASA_LADO - 2) / CASA_Z), floori(float(bx + CS + 2) / CASA_Z) + 1):
+			var c = casa_zone(zx, zz)
+			if c != null:
+				_casa_no_chunk(data, bx, bz, c)
+
+
+static func _casa_no_chunk(data: PackedByteArray, bx: int, bz: int, c: Dictionary) -> void:
+	var ox: int = c["ox"]
+	var oz: int = c["oz"]
+	var base: int = c["base"]
+	var n: int = c["lado"]
+	if ox + n <= bx or ox >= bx + CS or oz + n <= bz or oz >= bz + CS:
+		return
+	var m: int = n - 1
+	var centro: int = m >> 1
+	# porta no meio de um dos quatro lados: 0 norte, 1 sul, 2 oeste, 3 leste
+	var porta: int = c["porta"]
+	var dxp: int = centro if porta < 2 else (0 if porta == 2 else m)
+	var dzp: int = (0 if porta == 0 else m) if porta < 2 else centro
+	for dz in range(n):
+		for dx in range(n):
+			var gx: int = ox + dx
+			var gz: int = oz + dz
+			# fundacao: o terreno abaixo do piso sobe ate o nivel da casa, e o piso fica em base
+			var gh: int = height_at(gx, gz)
+			for y in range(gh + 1, base + 1):
+				_setv(data, bx, bz, gx, y, gz, Blk.STONE, true)
+			_setv(data, bx, bz, gx, base, gz, Blk.PLANKS, true)
+			var perim: bool = dx == 0 or dz == 0 or dx == m or dz == m
+			var canto: bool = (dx == 0 or dx == m) and (dz == 0 or dz == m)
+			var porta_aqui: bool = dx == dxp and dz == dzp
+			for h in range(1, 4):
+				var id: int = Blk.AIR
+				if perim:
+					if canto:
+						id = Blk.LOG
+					elif porta_aqui:
+						id = Blk.PLANKS if h == 3 else Blk.AIR
+					elif h == 2 and (dx == centro or dz == centro):
+						id = Blk.GLASS
+					else:
+						id = Blk.PLANKS
+				elif h == 3 and dx == centro and dz == centro:
+					id = Blk.LAMP
+				_setv(data, bx, bz, gx, base + h, gz, id, true)
+			_setv(data, bx, bz, gx, base + 4, gz, Blk.BRICK, true)
+			if dx >= 1 and dx <= m - 1 and dz >= 1 and dz <= m - 1:
+				_setv(data, bx, bz, gx, base + 5, gz, Blk.BRICK, true)
+
+
 static func top_y(data: PackedByteArray) -> int:
 	for y in range(CH - 1, -1, -1):
 		var base: int = y * CS * CS
@@ -875,6 +985,7 @@ static func gen_chunk(cx: int, cz: int, edits: Dictionary) -> ChunkData:
 				_setv(data, bx, bz, px + d[0], py, pz + d[1], Blk.LEAVES, false)
 				_setv(data, bx, bz, px + d[0] * 2, py - 1, pz + d[1] * 2, Blk.LEAVES, false)
 	place_favelas(data, bx, bz)
+	place_casas(data, bx, bz)
 	place_bridges(data, bx, bz)
 	# edicoes do jogador (salvas por chunk, por indice)
 	var e = edits.get(str(cx) + "," + str(cz))

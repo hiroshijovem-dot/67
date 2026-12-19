@@ -72,6 +72,16 @@ var menu: Menu
 var hud_layer: CanvasLayer
 var toque: Toque
 var _toque_avisado: bool = false
+var clima: Clima                 # chuva e tempo limpo, em turnos sorteados
+var chuva_p: CPUParticles3D      # gotas de chuva, em volta do jogador
+var neve_p: CPUParticles3D       # flocos de neve, no bioma de neve
+var lua: MeshInstance3D          # a lua, do lado oposto ao sol, so de noite
+var lua_fase: int = -1           # fase da lua que esta desenhada (-1 = nenhuma ainda)
+var dias: int = 0                # dias que ja passaram neste mundo (a fase da lua segue isso)
+const NEVE_INTERVALO := 0.2      # segundos entre duas tentativas de deixar neve no chao
+const NEVE_RAIO := 12            # a neve so se acumula nesta distancia (em blocos) do jogador
+const NEVE_CAMADAS := 4          # blocos de neve empilhados no maximo numa coluna
+var _neve_t: float = 0.0         # tempo ate a proxima tentativa de neve no chao
 var cur: Dictionary = {}        # entrada do mundo em jogo (id, nome, seed, arquivo)
 var in_world: bool = false
 var paused: bool = false
@@ -90,6 +100,7 @@ func _ready() -> void:
 	_setup_hud()
 	_setup_fx()
 	_setup_toque()
+	_setup_clima()
 	sea_sound = SeaSound.new()
 	add_child(sea_sound)
 	var ml := CanvasLayer.new()
@@ -177,6 +188,8 @@ func _start_world(entry: Dictionary) -> void:
 	cur = entry
 	var sd: Dictionary = Saves.data(entry)
 	dia_t = fposmod(float(sd.get("tempo", 0.05)), 1.0)
+	dias = int(sd.get("dias", 0))
+	clima.reiniciar()
 	# edicoes de outro layout de mundo cairiam no lugar errado: guarda backup e zera
 	if sd.get("world", "") != WORLD_TAG and sd.get("edits") is Dictionary and not sd["edits"].is_empty():
 		_backup_save(sd, str(entry["id"]))
@@ -250,6 +263,7 @@ func _leave_world() -> void:
 	hl.visible = false
 	under = false
 	under_rect.visible = false
+	_para_clima()
 	was_in_water = false
 	sea_sound.set_under(false)
 	env_ref.fog_depth_begin = 40.0
@@ -334,13 +348,14 @@ func _setup_environment() -> void:
 
 ## Aplica a hora do dia ao sol, a luz do ambiente, ao ceu (ou a cor da agua, se o olho esta nela), a agua da superficie e as nuvens.
 func _aplica_dia() -> void:
+	var chuva_k: float = clima.forca if clima != null else 0.0
 	if sun_ref != null:
 		sun_ref.rotation_degrees = Dia.rot_sol(dia_t)
-		sun_ref.light_energy = Dia.energia_sol(dia_t)
+		sun_ref.light_energy = Dia.energia_sol(dia_t) * (1.0 - 0.45 * chuva_k)
 	var ceu: Color = Dia.ceu(dia_t)
 	if env_ref != null:
 		env_ref.ambient_light_color = Dia.cor_ambiente(dia_t)
-		env_ref.ambient_light_energy = Dia.energia_ambiente(dia_t)
+		env_ref.ambient_light_energy = Dia.energia_ambiente(dia_t) * (1.0 - 0.2 * chuva_k)
 		var fundo: Color = Dia.cor_agua(dia_t) if under else ceu
 		env_ref.background_color = fundo
 		env_ref.fog_light_color = fundo
@@ -632,6 +647,10 @@ func _update_hud(dt: float) -> void:
 			mode = " · Nadando"
 		var local: String = bio_name + ((" · " + sea_name) if sea_name != "" else "")
 		local += " · %s %s" % [Dia.hora(dia_t), Dia.periodo(dia_t)]
+		if clima != null and clima.forca > 0.5:
+			local += " · " + ("Nevando" if Gen.biome_at(player.x, player.z) == Gen.BIO_SNOW else "Chovendo")
+		if Dia.periodo(dia_t) == "Noite":
+			local += " · " + Lua.nome(dias)
 		info_label.text = "X %d  Y %d  Z %d\n%s\n%d FPS%s" % [floori(player.x), floori(player.y), floori(player.z), local, Engine.get_frames_per_second(), mode]
 		_refresh_hotbar()
 	if msg_t > 0.0:
@@ -822,8 +841,15 @@ func _process(delta: float) -> void:
 	if captured:
 		_acoes_mouse(dt)
 	water_time += dt
-	dia_t = fposmod(dia_t + dt / Dia.DIA_SEG, 1.0)
+	var t_novo: float = dia_t + dt / Dia.DIA_SEG
+	if t_novo >= 1.0:
+		dias += 1
+	dia_t = fposmod(t_novo, 1.0)
+	clima.update(dt)
 	_aplica_dia()
+	_aplica_clima()
+	_neva_no_chao(delta)
+	_aplica_lua()
 	world.mat_water.set_shader_parameter("time", water_time)
 	world.mat_leaves.set_shader_parameter("time", water_time)
 	if clouds != null:
@@ -916,6 +942,142 @@ func _unhandled_input(event: InputEvent) -> void:
 func _select(i: int) -> void:
 	selected = clampi(i, 0, 9)
 	_refresh_hotbar()
+
+
+# ---------------------------------------------------------------- clima, chuva, neve e lua
+func _setup_clima() -> void:
+	clima = Clima.new()
+	# em celular ou com a qualidade baixa, menos gotas
+	var pouco: float = 0.45 if Ajustes.toque_ativo() or Ajustes.agua == 0 else 1.0
+	chuva_p = _particulas(true, int(320.0 * pouco))
+	neve_p = _particulas(false, int(300.0 * pouco))
+	add_child(chuva_p)
+	add_child(neve_p)
+	lua = MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(24.0, 24.0)
+	lua.mesh = quad
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/moon.gdshader")
+	lua.material_override = mat
+	lua.visible = false
+	add_child(lua)
+
+
+## Gotas (chuva, finas e rapidas) ou flocos (neve, brancos e lentos). Emitidos numa caixa acima do jogador.
+func _particulas(chuva: bool, n: int) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.local_coords = true
+	p.amount = maxi(10, n)
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	p.emission_box_extents = Vector3(22.0, 1.0, 22.0)
+	p.direction = Vector3(0.0, -1.0, 0.0)
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var box := BoxMesh.new()
+	if chuva:
+		p.lifetime = 1.0
+		p.spread = 3.0
+		p.initial_velocity_min = 16.0
+		p.initial_velocity_max = 20.0
+		box.size = Vector3(0.035, 0.7, 0.035)
+		m.albedo_color = Color(0.72, 0.8, 1.0, 0.55)
+	else:
+		p.lifetime = 6.0
+		p.spread = 30.0
+		p.initial_velocity_min = 1.2
+		p.initial_velocity_max = 2.2
+		p.angular_velocity_min = -60.0
+		p.angular_velocity_max = 60.0
+		box.size = Vector3(0.2, 0.2, 0.2)
+		m.albedo_color = Color(1.0, 1.0, 1.0, 0.95)
+	box.material = m
+	p.mesh = box
+	p.emitting = false
+	return p
+
+
+## Chuva ou neve ao redor do jogador. Neve no bioma de neve; no deserto nao chove; debaixo d'agua
+## ou com teto em cima (dentro de casa) nao cai nada.
+func _aplica_clima() -> void:
+	if clima == null or player == null or not in_world:
+		return
+	var bio: int = Gen.biome_at(player.x, player.z)
+	var coberto: bool = world.solid_at(floori(player.x), floori(player.y) + 5, floori(player.z))
+	var chove: bool = clima.forca > 0.05 and not under and not coberto and bio != Gen.BIO_DESERT
+	var topo := Vector3(player.x, player.y + 12.0, player.z)
+	chuva_p.position = topo
+	neve_p.position = topo
+	chuva_p.emitting = chove and bio != Gen.BIO_SNOW
+	neve_p.emitting = chove and bio == Gen.BIO_SNOW
+
+
+## Enquanto neva no bioma de neve, a neve fica no chao: de tempos em tempos um bloco de neve nasce
+## numa coluna perto do jogador. Vai pelo World.set_block, entao fica salvo no mundo.
+func _neva_no_chao(dt: float) -> void:
+	if not in_world or not neve_p.emitting or world == null or player == null:
+		return
+	_neve_t -= dt
+	if _neve_t > 0.0:
+		return
+	_neve_t = NEVE_INTERVALO
+	var x: int = floori(player.x) + randi_range(-NEVE_RAIO, NEVE_RAIO)
+	var z: int = floori(player.z) + randi_range(-NEVE_RAIO, NEVE_RAIO)
+	if Gen.biome_at(x, z) != Gen.BIO_SNOW:
+		return
+	# desce a partir de um pouco acima da cabeca ate o primeiro bloco nao vazio
+	var y: int = mini(floori(player.y) + 8, Gen.CH - 2)
+	while y > 1 and world.get_block(x, y, z) == Blk.AIR:
+		y -= 1
+	var base: int = world.get_block(x, y, z)
+	if base != Blk.SNOW and base != Blk.GRASS and base != Blk.DIRT and base != Blk.STONE:
+		return
+	# o bloco de cima tem que estar livre (a neve vai ali)
+	if world.get_block(x, y + 1, z) != Blk.AIR:
+		return
+	# conta a neve empilhada; no limite, a coluna para de crescer
+	var camadas: int = 0
+	while camadas < NEVE_CAMADAS and world.get_block(x, y - camadas, z) == Blk.SNOW:
+		camadas += 1
+	if camadas >= NEVE_CAMADAS:
+		return
+	if _no_corpo(x, y + 1, z):
+		return
+	world.set_block(x, y + 1, z, Blk.SNOW)
+
+
+## Verdadeiro se o bloco (x, y, z) cairia dentro do corpo do jogador (nao da para colocar ali).
+func _no_corpo(x: int, y: int, z: int) -> bool:
+	return x + 1 > player.x - Player.PW and x < player.x + Player.PW and z + 1 > player.z - Player.PW and z < player.z + Player.PW and y + 1 > player.y and y < player.y + Player.PH
+
+
+## A lua fica do lado oposto ao sol, desenhada longe e sem neblina. Aparece de noite, quando sobe acima do horizonte.
+func _aplica_lua() -> void:
+	if lua == null or sun_ref == null or camera == null or not in_world:
+		return
+	var f: int = Lua.fase(dias)
+	if f != lua_fase:
+		lua_fase = f
+		(lua.material_override as ShaderMaterial).set_shader_parameter("tex", Lua.textura(f))
+	var dir: Vector3 = -sun_ref.transform.basis.z
+	var noite: float = 1.0 - Dia.luz(dia_t)
+	var visivel: float = noite * smoothstep(0.02, 0.2, dir.y)
+	lua.visible = visivel > 0.01
+	if not lua.visible:
+		return
+	lua.position = camera.global_position + dir * 330.0
+	lua.look_at(camera.global_position, Vector3.UP)
+	(lua.material_override as ShaderMaterial).set_shader_parameter("alfa", visivel)
+
+
+func _para_clima() -> void:
+	if chuva_p != null:
+		chuva_p.emitting = false
+	if neve_p != null:
+		neve_p.emitting = false
+	if lua != null:
+		lua.visible = false
 
 
 # ---------------------------------------------------------------- controles de toque
@@ -1065,7 +1227,7 @@ func _place() -> void:
 	if cur != Blk.AIR and cur != Blk.WATER and cur != Blk.LAVA:
 		return
 	# nao colocar dentro do proprio corpo
-	if x + 1 > player.x - Player.PW and x < player.x + Player.PW and z + 1 > player.z - Player.PW and z < player.z + Player.PW and y + 1 > player.y and y < player.y + Player.PH:
+	if _no_corpo(x, y, z):
 		return
 	var id: int = hot[selected]
 	if int(inv.get(id, 0)) < 1:
@@ -1141,5 +1303,5 @@ func _save() -> void:
 	var iv: Dictionary = {}
 	for k in inv:
 		iv[str(k)] = inv[k]
-	var data: Dictionary = {"world": WORLD_TAG, "seed": seed_val, "edits": ed, "inv": iv, "hot": hot, "tempo": snappedf(dia_t, 0.0001)}
+	var data: Dictionary = {"world": WORLD_TAG, "seed": seed_val, "edits": ed, "inv": iv, "hot": hot, "tempo": snappedf(dia_t, 0.0001), "dias": dias}
 	Saves.write(cur, data)
