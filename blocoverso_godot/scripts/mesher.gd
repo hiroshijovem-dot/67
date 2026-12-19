@@ -216,7 +216,8 @@ static func build(snap: Dictionary) -> Array:
 	for z in range(Gen.CS):
 		for x in range(Gen.CS):
 			var yy: int = top
-			while yy > 0 and not Blk.is_opaque(data[Gen.cidx(x, yy, z)]):
+			# folhagem nao faz sombra no chao: a copa deixava tudo embaixo escuro demais. So bloco solido conta
+			while yy > 0 and (not Blk.is_opaque(data[Gen.cidx(x, yy, z)]) or Blk.is_foliage(data[Gen.cidx(x, yy, z)])):
 				yy -= 1
 			col_top[z * Gen.CS + x] = yy + 1
 	# cache de umidade da areia: calculado so quando a coluna tem areia (-1 = ainda nao calculado)
