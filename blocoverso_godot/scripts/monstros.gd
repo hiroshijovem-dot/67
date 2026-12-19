@@ -36,6 +36,8 @@ const FLECHA_DANO := 1.0
 var world
 var lista: Array = []
 var flechas: Array = []
+var _flecha_malha: BoxMesh = null          # malha e material da flecha: criados no primeiro tiro e reusados
+var _flecha_mat: StandardMaterial3D = null
 var _modelos: Dictionary = {}
 var _nasce_t: float = 0.0
 
@@ -286,13 +288,15 @@ func _pe(x: float, z: float, yf: float) -> float:
 func _atira(m: Dictionary, p: Vector3) -> void:
 	var origem: Vector3 = m.pos + Vector3(0.0, 1.6, 0.0)
 	var v: Vector3 = (p + Vector3(0.0, 0.9, 0.0) - origem).normalized() * FLECHA_VEL
+	# a malha e o material sao os mesmos para todas as flechas: nao cria objeto novo a cada tiro
+	if _flecha_malha == null:
+		_flecha_malha = BoxMesh.new()
+		_flecha_malha.size = Vector3(0.06, 0.06, 0.5)
+		_flecha_mat = StandardMaterial3D.new()
+		_flecha_mat.albedo_color = Color8(120, 84, 50)
 	var no := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = Vector3(0.06, 0.06, 0.5)
-	no.mesh = bm
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color8(120, 84, 50)
-	no.material_override = mat
+	no.mesh = _flecha_malha
+	no.material_override = _flecha_mat
 	add_child(no)
 	no.position = origem
 	flechas.append({"no": no, "pos": origem, "vel": v, "vida": FLECHA_VIDA})

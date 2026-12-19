@@ -10,7 +10,6 @@ const SEA_NAMES := ["Mar tropical", "Mar temperado", "Mar frio"]
 const ISLAND_TEST := false
 ## Etiqueta do layout do mundo. Edicoes de saves com outra etiqueta (ex.: do continente) sao guardadas em backup.
 const WORLD_TAG := "ilha"
-const SHADER_DIFF := "shader_type canvas_item;\nuniform sampler2D screen_tex : hint_screen_texture, filter_nearest;\nvoid fragment() {\n\tvec3 bg = texture(screen_tex, SCREEN_UV).rgb;\n\tCOLOR = vec4(abs(bg - vec3(1.0)), 1.0);\n}\n"
 
 var world: World
 var player: Player
@@ -477,7 +476,8 @@ func _setup_hud() -> void:
 	info_label = _label(13, false, 1)
 	info_label.position = Vector2(10, 8)
 	cl.add_child(info_label)
-	# mira: duas barras brancas com mistura "difference" (#cross)
+	# mira: duas barras brancas com contorno escuro por tras (aparece em qualquer fundo).
+	# Antes usava mistura "difference", que copiava a tela inteira a cada quadro: pesado no celular e na web.
 	var cross := Control.new()
 	cross.set_anchors_preset(Control.PRESET_CENTER)
 	cross.offset_left = -11
@@ -486,24 +486,21 @@ func _setup_hud() -> void:
 	cross.offset_bottom = 11
 	cross.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	cl.add_child(cross)
-	var diff := ShaderMaterial.new()
-	var sh := Shader.new()
-	sh.code = SHADER_DIFF
-	diff.shader = sh
-	var bar_v := ColorRect.new()
-	bar_v.position = Vector2(10, 2)
-	bar_v.size = Vector2(2, 18)
-	bar_v.color = Color(1, 1, 1)
-	bar_v.material = diff
-	bar_v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	cross.add_child(bar_v)
-	var bar_h := ColorRect.new()
-	bar_h.position = Vector2(2, 10)
-	bar_h.size = Vector2(18, 2)
-	bar_h.color = Color(1, 1, 1)
-	bar_h.material = diff
-	bar_h.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	cross.add_child(bar_h)
+	var contorno := Color(0, 0, 0, 0.55)
+	# [posicao e tamanho, cor]: primeiro o contorno (fica atras), depois as barras brancas
+	var marcas := [
+		[Rect2(9, 1, 4, 20), contorno],
+		[Rect2(1, 9, 20, 4), contorno],
+		[Rect2(10, 2, 2, 18), Color(1, 1, 1)],
+		[Rect2(2, 10, 18, 2), Color(1, 1, 1)],
+	]
+	for m in marcas:
+		var barra := ColorRect.new()
+		barra.position = m[0].position
+		barra.size = m[0].size
+		barra.color = m[1]
+		barra.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cross.add_child(barra)
 	# nome do bloco / avisos (#blockname): centralizado, 84 px acima da base
 	msg_label = _label(16, true, 2)
 	msg_label.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)

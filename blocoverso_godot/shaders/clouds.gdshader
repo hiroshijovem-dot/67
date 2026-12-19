@@ -38,26 +38,23 @@ float fbm(vec2 p) {
 	return v;
 }
 
-// densidade da nuvem: o ruido empurra a si mesmo, o que faz os fiapos de fumaca
-float dens(vec2 p) {
-	vec2 q = vec2(fbm(p), fbm(p + vec2(5.2, 1.3)));
-	return fbm(p + 1.8 * q);
-}
-
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
 void fragment() {
 	vec2 p = (wpos.xz + vec2(time * wind, time * wind * 0.4)) * scale;
-	float d = dens(p);
+	// densidade da nuvem: o ruido empurra a si mesmo (domain warp), o que faz os fiapos de fumaca
+	vec2 q = vec2(fbm(p), fbm(p + vec2(5.2, 1.3)));
+	float d = fbm(p + 1.8 * q);
 	float a = smoothstep(cover - softness * 0.5, cover + softness * 0.5, d);
 	// ceu limpo: descarta antes da sombra, que e a segunda densidade (metade do custo do pixel)
 	if (a < 0.01) {
 		discard;
 	}
-	// sombra falsa: onde a densidade sobe na direcao do sol, a nuvem fica mais escura
-	float d_sun = dens(p + vec2(-0.05, 0.08));
+	// sombra falsa: onde a densidade sobe na direcao do sol, a nuvem fica mais escura.
+	// Reusa o deslocamento q ja calculado (a sombra so precisa ser parecida, e poupa dois ruidos por pixel)
+	float d_sun = fbm(p + vec2(-0.05, 0.08) + 1.8 * q);
 	float lit = clamp((d - d_sun) * 3.0 + 0.6, 0.0, 1.0);
 	ALBEDO = mix(shade_color.rgb, cloud_color.rgb, lit);
 	ALPHA = a * 0.9;
