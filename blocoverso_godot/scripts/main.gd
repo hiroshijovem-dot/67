@@ -60,6 +60,7 @@ var sea_sound: SeaSound
 var fish: Fishes
 var bichos: Bichos = null
 var monstros: Monstros = null   # zumbis, esqueletos e aranhas da noite
+var pipas: Pipas = null         # pipas no ceu das favelas (so de dia)
 var vida: float = VIDA_MAX      # vida do jogador (coracoes)
 var sem_dano_t: float = 0.0     # segundos desde o ultimo golpe: depois de 5 s a vida volta
 var regen_t: float = 0.0
@@ -216,6 +217,8 @@ func _start_world(entry: Dictionary) -> void:
 	add_child(bichos)
 	monstros = Monstros.new(world)
 	add_child(monstros)
+	pipas = Pipas.new()
+	add_child(pipas)
 	vida = VIDA_MAX
 	sem_dano_t = 0.0
 	regen_t = 0.0
@@ -251,6 +254,9 @@ func _leave_world() -> void:
 	if monstros != null:
 		monstros.queue_free()
 		monstros = null
+	if pipas != null:
+		pipas.queue_free()
+		pipas = null
 	if steve != null:
 		steve.queue_free()
 		steve = null
@@ -818,6 +824,8 @@ func _process(delta: float) -> void:
 		var dano: float = monstros.update(dt, player.x, player.y, player.z, Dia.luz(dia_t))
 		if dano > 0.0:
 			_sofre(dano)
+	if pipas != null:
+		pipas.update(player.x, player.z, dt, Dia.luz(dia_t))
 	_vida_quadro(dt)
 	world.update(player.x, player.z, Ajustes.rd(), 2, 2)
 	var olho := Vector3(player.x, player.y + Player.EYE, player.z)

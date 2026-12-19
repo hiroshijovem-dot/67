@@ -367,6 +367,8 @@ static func favela_lots(zx: int, zz: int) -> Dictionary:
 	var grid: Array = []
 	var lots: Array = []
 	var links: Array = []
+	# ruas: o chao livre entre duas casas vizinhas vira caminho de pedra
+	var ruas: Array = []
 	var x0: int = zx * FAV_Z + 3
 	var z0: int = zz * FAV_Z + 3
 	# raio da aldeia em casas (2.4 a 3.4): cada favela tem um tamanho diferente, sempre finito
@@ -412,21 +414,37 @@ static func favela_lots(zx: int, zz: int) -> Dictionary:
 				wall = Blk.BRICK
 			else:
 				wall = Blk.STONE
+			var fl: int = 1 + floori(JsNoise.hash2(ox + 5, oz + 3) * 3.0)
 			var lot: Dictionary = {
 				"i": i, "j": j, "ox": ox, "oz": oz, "w": w, "d": d, "base": hmax,
-				"fl": 1 + floori(JsNoise.hash2(ox + 5, oz + 3) * 3.0),
+				"fl": fl,
 				"wall": wall,
-				"roof": Blk.BRICK if JsNoise.hash2(ox + 8, oz + 2) < 0.5 else Blk.PLANKS,
+				# telhado colorido (ou de tijolo e madeira), sorteado por casa
+				"roof": _telhado_cor(ox, oz),
 				# tipo do teto: 0 laje (plana), 1 telhado de duas aguas em degraus, 2 piramide em degraus
 				"kind": 0 if JsNoise.hash2(ox + 21, oz + 4) < 0.2 else (2 if JsNoise.hash2(ox + 23, oz + 6) < 0.3 else 1),
 				"door": floori(JsNoise.hash2(ox + 5, oz + 7) * float(w - 2)),
 				"tank": JsNoise.hash2(ox + 13, oz + 1) < 0.35,
 				"lamp": JsNoise.hash2(ox + 2, oz + 11) < 0.5,
+				"chamine": JsNoise.hash2(ox + 31, oz + 9) < 0.5,
+				# interior: cor da cama, parede com porta (casas com fundo de 6 ou mais), escada e moveis
+				"cama": Blk.TBLUE if JsNoise.hash2(ox + 41, oz + 3) < 0.5 else Blk.TPINK,
+				"pz": (d >> 1) if (d >= 6 and JsNoise.hash2(ox + 51, oz + 5) < 0.75) else -1,
+				"pdoor": 1 + floori(JsNoise.hash2(ox + 53, oz + 8) * float(w - 2)),
+				# so casas de 2 andares tem escada: a de 3 andares bloquearia a chegada do segundo andar
+				"escada": w >= 5 and fl == 2 and JsNoise.hash2(ox + 61, oz + 2) < 0.8,
+				"mesa": JsNoise.hash2(ox + 63, oz + 4) < 0.7,
+				"fogao": JsNoise.hash2(ox + 65, oz + 6) < 0.6,
+				"estante": JsNoise.hash2(ox + 67, oz + 1) < 0.5,
 			}
-			lot["top"] = hmax + int(lot["fl"]) * 3
+			lot["top"] = hmax + fl * 3
+			var plantas: Array = []
+			for f in range(fl):
+				plantas.append(_planta(lot, f))
+			lot["planta"] = plantas
 			lots.append(lot)
 			col[j] = lot
-	# passarelas: ligam telhados de casas vizinhas com a mesma altura
+	# passarelas: ligam telhados de casas vizinhas com a mesma altura; ruas: o chao livre entre elas
 	for i in range(FAV_N):
 		for j in range(FAV_N):
 			var a = grid[i][j]
@@ -435,24 +453,131 @@ static func favela_lots(zx: int, zz: int) -> Dictionary:
 			for dd in [[1, 0], [0, 1]]:
 				var di: int = dd[0]
 				var dj: int = dd[1]
-				var b = null
-				if i + di < FAV_N and j + dj < FAV_N:
-					b = grid[i + di][j + dj]
-				if b == null or b["top"] != a["top"] or JsNoise.hash2(a["ox"] * 7 + di * 5, a["oz"] * 3 + dj * 9) < 0.45:
+				if i + di >= FAV_N or j + dj >= FAV_N:
 					continue
-				if di == 1:
-					var g: int = b["ox"] - (a["ox"] + a["w"])
-					var zlo: int = maxi(a["oz"], b["oz"])
-					var zhi: int = mini(a["oz"] + a["d"], b["oz"] + b["d"]) - 1
-					if g >= 1 and g <= 4 and zhi >= zlo:
-						links.append({"alongX": true, "a": a["ox"] + a["w"], "b": b["ox"] - 1, "c": zlo + ((zhi - zlo) >> 1), "y": a["top"] + 1})
-				else:
-					var g2: int = b["oz"] - (a["oz"] + a["d"])
-					var xlo: int = maxi(a["ox"], b["ox"])
-					var xhi: int = mini(a["ox"] + a["w"], b["ox"] + b["w"]) - 1
-					if g2 >= 1 and g2 <= 4 and xhi >= xlo:
-						links.append({"alongX": false, "a": a["oz"] + a["d"], "b": b["oz"] - 1, "c": xlo + ((xhi - xlo) >> 1), "y": a["top"] + 1})
-	return {"lots": lots, "links": links}
+				var b = grid[i + di][j + dj]
+				if b == null:
+					continue
+				var rua = _gap(a, b, di)
+				if rua == null:
+					continue
+				ruas.append(rua)
+				if b["top"] != a["top"] or JsNoise.hash2(a["ox"] * 7 + di * 5, a["oz"] * 3 + dj * 9) < 0.45:
+					continue
+				# a passarela vai de um lado ao outro da faixa, no meio dela
+				var lo: int = rua["z0"] if di == 1 else rua["x0"]
+				var hi: int = rua["z1"] if di == 1 else rua["x1"]
+				links.append({"alongX": di == 1, "a": rua["x0"] if di == 1 else rua["z0"], "b": rua["x1"] if di == 1 else rua["z1"], "c": lo + ((hi - lo) >> 1), "y": a["top"] + 1})
+	return {"lots": lots, "links": links, "ruas": ruas}
+
+
+## Cor do telhado da casa: tijolo, madeira ou um dos blocos coloridos.
+static func _telhado_cor(ox: int, oz: int) -> int:
+	var h: float = JsNoise.hash2(ox + 8, oz + 2)
+	if h < 0.25:
+		return Blk.BRICK
+	if h < 0.45:
+		return Blk.PLANKS
+	if h < 0.6:
+		return Blk.TBLUE
+	if h < 0.72:
+		return Blk.TPINK
+	if h < 0.84:
+		return Blk.TYELLOW
+	return Blk.TGREEN
+
+
+## Chave de um bloco de dentro da casa: (dx, dz) na planta e r3 = 0 piso, 1 altura da cabeca, 2 teto.
+static func _chave(dx: int, dz: int, r3: int) -> int:
+	return (dx * 32 + dz) * 4 + r3
+
+
+## Planta de um andar: o que fica em cada bloco de dentro (paredes, escada, moveis, lampadas).
+## Bloco que nao esta na planta fica ar (ou laje de teto, nos andares de baixo).
+static func _planta(L: Dictionary, f: int) -> Dictionary:
+	var p: Dictionary = {}
+	var w: int = L["w"]
+	var d: int = L["d"]
+	var pz: int = L["pz"]
+	var escada: bool = bool(L["escada"]) and f < int(L["fl"]) - 1
+	# parede entre o quarto e a sala, com uma porta
+	if pz >= 0:
+		for dx in range(1, w - 1):
+			if dx == int(L["pdoor"]):
+				continue
+			p[_chave(dx, pz, 0)] = Blk.PLANKS
+			p[_chave(dx, pz, 1)] = Blk.PLANKS
+	# escada: degraus subindo ao longo do canto (1..3, 1); o teto deste andar fica aberto ali
+	if escada:
+		p[_chave(1, 1, 0)] = Blk.PLANKS
+		p[_chave(2, 1, 0)] = Blk.PLANKS
+		p[_chave(2, 1, 1)] = Blk.PLANKS
+		p[_chave(3, 1, 0)] = Blk.PLANKS
+		p[_chave(3, 1, 1)] = Blk.PLANKS
+		p[_chave(3, 1, 2)] = Blk.PLANKS
+		p[_chave(1, 1, 2)] = Blk.AIR
+		p[_chave(2, 1, 2)] = Blk.AIR
+	# cama no quarto (fundo da casa): dois blocos coloridos
+	p[_chave(1, d - 2, 0)] = int(L["cama"])
+	p[_chave(2, d - 2, 0)] = int(L["cama"])
+	var fr_ini: int = 1
+	var fr_fim: int = pz - 1 if pz >= 0 else d - 2
+	var fu_ini: int = pz + 1 if pz >= 0 else 1
+	var fu_fim: int = d - 2
+	# mesa na sala (no meio, se a casa nao tem parede)
+	if bool(L["mesa"]):
+		var mx: int = 2 if pz >= 0 else maxi(1, w - 3)
+		var mz: int = fr_fim if pz >= 0 else 2
+		if _cabe(p, w, d, mx, mz, [0, 1]):
+			p[_chave(mx, mz, 0)] = Blk.LOG
+			p[_chave(mx, mz, 1)] = Blk.PLANKS
+	# fogao (pedra) no canto da sala; uma linha pra dentro, para nao tapar a chegada da escada
+	if bool(L["fogao"]) and _cabe(p, w, d, w - 2, fr_ini + 1, [0]):
+		p[_chave(w - 2, fr_ini + 1, 0)] = Blk.STONE
+	# estante de madeira no canto do quarto
+	if bool(L["estante"]) and _cabe(p, w, d, w - 2, fu_fim, [0, 1]):
+		p[_chave(w - 2, fu_fim, 0)] = Blk.LOG
+		p[_chave(w - 2, fu_fim, 1)] = Blk.LOG
+	# uma lampada por comodo, na altura da cabeca
+	_luz(p, w, d, [[w >> 1, fr_fim], [w >> 1, fr_ini + 1], [w - 2, fr_fim]])
+	if pz >= 0:
+		_luz(p, w, d, [[w >> 1, fu_fim], [w >> 1, fu_ini], [1, fu_fim]])
+	return p
+
+
+## Vê se o bloco (dx, dz) esta dentro da casa e livre nas alturas dadas (r3 da planta).
+static func _cabe(p: Dictionary, w: int, d: int, dx: int, dz: int, alturas: Array) -> bool:
+	if dx < 1 or dx > w - 2 or dz < 1 or dz > d - 2:
+		return false
+	for r in alturas:
+		if p.has(_chave(dx, dz, int(r))):
+			return false
+	return true
+
+
+## Poe uma lampada na primeira posicao livre da lista (pares [dx, dz]).
+static func _luz(p: Dictionary, w: int, d: int, cands: Array) -> void:
+	for c in cands:
+		if _cabe(p, w, d, int(c[0]), int(c[1]), [1]):
+			p[_chave(int(c[0]), int(c[1]), 1)] = Blk.LAMP
+			return
+
+
+## Faixa livre entre a casa a e a vizinha b (di = 1: b esta a leste; di = 0: b esta ao sul). Null se nao ha.
+static func _gap(a: Dictionary, b: Dictionary, di: int):
+	if di == 1:
+		var g: int = b["ox"] - (a["ox"] + a["w"])
+		var zlo: int = maxi(a["oz"], b["oz"])
+		var zhi: int = mini(a["oz"] + a["d"], b["oz"] + b["d"]) - 1
+		if g >= 1 and g <= 4 and zhi >= zlo:
+			return {"x0": a["ox"] + a["w"], "x1": b["ox"] - 1, "z0": zlo, "z1": zhi}
+		return null
+	var g2: int = b["oz"] - (a["oz"] + a["d"])
+	var xlo: int = maxi(a["ox"], b["ox"])
+	var xhi: int = mini(a["ox"] + a["w"], b["ox"] + b["w"]) - 1
+	if g2 >= 1 and g2 <= 4 and xhi >= xlo:
+		return {"x0": xlo, "x1": xhi, "z0": a["oz"] + a["d"], "z1": b["oz"] - 1}
+	return null
 
 
 static func _put(data: PackedByteArray, lx: int, y: int, lz: int, id: int) -> void:
@@ -516,21 +641,37 @@ static func place_favelas(data: PackedByteArray, bx: int, bz: int) -> int:
 									id = Blk.GLASS
 								if dz == 0 and dx == int(L["door"]) + 1 and f == 0:
 									id = Blk.LAMP if r3 == 2 else Blk.AIR
-							elif r3 == 2 and f < lfl - 1:
-								id = Blk.PLANKS
-							elif r3 == 1 and dx == 1 and dz == 1:
-								id = Blk.LAMP
+							else:
+								# dentro: o plano do andar diz o que fica (paredes, escada, moveis); o resto e ar, ou laje no teto
+								var dflt: int = Blk.PLANKS if (r3 == 2 and f < lfl - 1) else Blk.AIR
+								id = int(L["planta"][f].get(_chave(dx, dz, r3), dflt))
 							_put(data, lx, lbase + rel, lz, id)
 						# teto em degraus: cada coluna sobe ate a altura dela; a laje tem so 1 bloco
 						var e: int = _altura_telhado(L, dx, dz, lw, ld)
 						for k in range(e + 1):
 							_put(data, lx, ltop + 1 + k, lz, int(L["roof"]))
+							# chaminé de tijolo saindo do telhado (so casas com telhado inclinado)
+							if bool(L["chamine"]) and int(L["kind"]) != 0 and dx == 1 and dz == 1:
+								for c in range(e + 1, e + 4):
+									_put(data, lx, ltop + 1 + c, lz, Blk.BRICK)
+								max_top = maxi(max_top, ltop + 4 + e)
 						if L["kind"] == 0:
 							if dx == 1 and dz == 1 and L["tank"]:
 								_put(data, lx, ltop + 2, lz, Blk.STONE)
 							if dx == lw - 2 and dz == ld - 2 and L["lamp"]:
 								_put(data, lx, ltop + 2, lz, Blk.LAMP)
 						max_top = maxi(max_top, ltop + 2 + e)
+			# ruas de pedra entre as casas (so onde o chao esta acima do mar)
+			for R in zone["ruas"]:
+				for gz3 in range(R["z0"], R["z1"] + 1):
+					for gx3 in range(R["x0"], R["x1"] + 1):
+						var lx4: int = gx3 - bx
+						var lz4: int = gz3 - bz
+						if lx4 < 0 or lx4 >= CS or lz4 < 0 or lz4 >= CS:
+							continue
+						var ht4: int = height_at(gx3, gz3)
+						if ht4 > SEA:
+							_put(data, lx4, ht4, lz4, Blk.STONE)
 			for P in zone["links"]:
 				var pa: int = P["a"]
 				var pb: int = P["b"]
