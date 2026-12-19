@@ -3,6 +3,7 @@ extends Node3D
 ## interface (no mesmo visual do style.css do site), controles e salvamento.
 
 const LOOK := 0.0022
+const LOOK_TOQUE := 0.0026   # arrastar na tela gira mais que o mouse por pixel
 const HOT_DEFAULT := [1, 2, 3, 4, 5, 7, 9, 11, 6, 14]
 const SEA_NAMES := ["Mar tropical", "Mar temperado", "Mar frio"]
 ## Teste: so uma ilha de areia no mar (para ajustar a agua). false = mundo normal (uma ilha grande).
@@ -69,6 +70,8 @@ var coracoes: Coracoes
 var last_splash_ms: int = -10000
 var menu: Menu
 var hud_layer: CanvasLayer
+var toque: Toque
+var _toque_avisado: bool = false
 var cur: Dictionary = {}        # entrada do mundo em jogo (id, nome, seed, arquivo)
 var in_world: bool = false
 var paused: bool = false
@@ -86,6 +89,7 @@ func _ready() -> void:
 	hl.visible = false
 	_setup_hud()
 	_setup_fx()
+	_setup_toque()
 	sea_sound = SeaSound.new()
 	add_child(sea_sound)
 	var ml := CanvasLayer.new()
@@ -770,13 +774,15 @@ func _camera_terceira(olho: Vector3, dir: Vector3) -> Vector3:
 
 
 func _process(delta: float) -> void:
+	_entrada_toque()
 	if not in_world:
 		_panorama_frame(minf(0.1, delta))
 		return
 	if paused:
 		return
 	var dt: float = minf(0.1, delta)
-	var captured: bool = Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	# com toque nao ha mouse capturado: os botoes na tela contam como mouse preso
+	var captured: bool = Input.mouse_mode == Input.MOUSE_MODE_CAPTURED or (toque.mostra and not inv_open)
 	var prev_vy: float = player.vy
 	player.clock = water_time
 	if captured:
@@ -834,6 +840,9 @@ func _process(delta: float) -> void:
 # ---------------------------------------------------------------- controles
 func _unhandled_input(event: InputEvent) -> void:
 	if not in_world:
+		return
+	# com os botoes de toque na tela, o mouse emulado do toque nao deve quebrar nem colocar de novo
+	if event is InputEventMouse and toque != null and toque.mostra:
 		return
 	if event is InputEventMouseMotion:
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -907,6 +916,70 @@ func _unhandled_input(event: InputEvent) -> void:
 func _select(i: int) -> void:
 	selected = clampi(i, 0, 9)
 	_refresh_hotbar()
+
+
+# ---------------------------------------------------------------- controles de toque
+func _setup_toque() -> void:
+	# acima da interface do jogo: os botoes ficam por cima do inventario e da barra
+	var cl := CanvasLayer.new()
+	cl.layer = 12
+	add_child(cl)
+	toque = Toque.new()
+	toque.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	cl.add_child(toque)
+
+
+## Le o toque a cada quadro: liga ou desliga os botoes, aplica o arrasto de visao e o
+## andar, e roda as acoes de um toque (pausa, inventario, item, voar).
+func _entrada_toque() -> void:
+	toque.inv_aberto = inv_open
+	toque.mostra = Ajustes.toque_ativo() and in_world and not paused
+	if not toque.mostra or player == null:
+		toque.pega_olhar()
+		toque.pega_acoes()
+		return
+	if not _toque_avisado:
+		_toque_avisado = true
+		_say("Controles de toque: arraste à esquerda para andar e à direita para olhar. Os botões ficam nos cantos.", 6.0)
+	for a in toque.pega_acoes():
+		_acao_toque(a)
+	if paused:
+		toque.mostra = false   # o botao de pausa acabou de abrir o menu
+		return
+	if inv_open:
+		mouse_l = false
+		mouse_r = false
+		toque.pega_olhar()
+		player.toque_dir = Vector2.ZERO
+		player.toque_pulo = false
+		player.toque_correr = false
+		return
+	mouse_l = toque.quebrando
+	mouse_r = toque.colocando
+	var g: Vector2 = toque.pega_olhar()
+	player.yaw -= g.x * LOOK_TOQUE
+	player.pitch = clampf(player.pitch - g.y * LOOK_TOQUE, -1.55, 1.55)
+	player.toque_dir = toque.dir
+	player.toque_pulo = toque.pulando
+	player.toque_correr = toque.correndo
+
+
+func _acao_toque(a: String) -> void:
+	match a:
+		"pausa":
+			if inv_open:
+				_close_inv(false)
+			_pause()
+		"inv":
+			if inv_open:
+				_close_inv(true)
+			else:
+				_open_inv()
+		"item":
+			_select((selected + 1) % 10)
+		"voar":
+			player.fly = not player.fly
+			player.vy = 0.0
 
 
 func _add_item(id: int, n: int) -> void:

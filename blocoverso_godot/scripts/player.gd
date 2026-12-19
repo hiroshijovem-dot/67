@@ -148,10 +148,17 @@ func _slope(px: float, pz: float, amp: float) -> Vector2:
 	return Vector2((swell(px + e, pz, clock, amp) - h0) / e, (swell(px, pz + e, clock, amp) - h0) / e)
 
 
-## Um passo de fisica, lendo o teclado. Devolve um evento (EV_*) para o jogo reagir.
+## Entrada dos controles de toque, lida pela cena principal a cada quadro (zero sem toque).
+## toque_dir: joystick (x direita, y para baixo); toque_pulo e toque_correr: botoes segurados.
+var toque_dir: Vector2 = Vector2.ZERO
+var toque_pulo: bool = false
+var toque_correr: bool = false
+
+
+## Um passo de fisica, lendo o teclado e o toque. Devolve um evento (EV_*) para o jogo reagir.
 func physics(dt: float) -> int:
-	var fxi: float = 0.0
-	var fzi: float = 0.0
+	var fxi: float = toque_dir.x
+	var fzi: float = toque_dir.y
 	if Input.is_physical_key_pressed(KEY_W):
 		fzi -= 1.0
 	if Input.is_physical_key_pressed(KEY_S):
@@ -169,7 +176,7 @@ func physics(dt: float) -> int:
 	var cy: float = cos(yaw)
 	var wx: float = fxi * cy + fzi * sy
 	var wz: float = -fxi * sy + fzi * cy
-	return _move(dt, wx, wz, Input.is_physical_key_pressed(KEY_SPACE), Input.is_physical_key_pressed(KEY_SHIFT))
+	return _move(dt, wx, wz, Input.is_physical_key_pressed(KEY_SPACE) or toque_pulo, Input.is_physical_key_pressed(KEY_SHIFT) or toque_correr)
 
 
 ## Passo de fisica com a entrada ja lida: (wx, wz) = direcao andada no mundo, space e sprint = teclas.

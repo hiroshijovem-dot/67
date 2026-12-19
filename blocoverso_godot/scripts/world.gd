@@ -20,6 +20,11 @@ var _gsem := Semaphore.new()     # um sinal por pedido de terreno, e um para enc
 var _msem := Semaphore.new()     # o mesmo, para as malhas
 var _gthread: Thread
 var _mthread: Thread
+## true quando o build tem threads (web com threads, PC, Android). No web sem threads
+## o terreno e a malha saem no proprio quadro, um por quadro, sem travar o navegador.
+var _threads: bool = false
+## para testes: forca o caminho sem threads mesmo num build que tem threads
+static var forcar_sincrono: bool = false
 var _gqueue: Array = []          # pedidos de terreno [Vector2i, serie, edits do chunk]
 var _gdone: Array = []           # terrenos prontos [Vector2i, serie, ChunkData]
 var _gasked: Dictionary = {}     # Vector2i -> serie do pedido de terreno valido
@@ -60,10 +65,12 @@ func _ready() -> void:
 	_make_offsets(12)
 	# tabelas da montagem prontas antes de as threads comecarem
 	Mesher.prepare()
-	_gthread = Thread.new()
-	_gthread.start(_gen_worker)
-	_mthread = Thread.new()
-	_mthread.start(_mesh_worker)
+	_threads = OS.has_feature("threads") and not forcar_sincrono
+	if _threads:
+		_gthread = Thread.new()
+		_gthread.start(_gen_worker)
+		_mthread = Thread.new()
+		_mthread.start(_mesh_worker)
 
 
 func _exit_tree() -> void:
@@ -212,6 +219,10 @@ func _remesh(cx: int, cz: int) -> void:
 ## Gera chunks e malhas em volta do jogador e descarrega os que ficaram longe.
 ## max_gen: pedidos novos de terreno por quadro. max_mesh: pedidos novos de malha por quadro.
 func update(px: float, pz: float, rd: int, max_gen: int, max_mesh: int) -> void:
+	if not _threads:
+		# sem threads, cada chunk gerado ou malhado trava o quadro: um por quadro
+		max_gen = mini(max_gen, 1)
+		max_mesh = mini(max_mesh, 1)
 	var now_ms: int = Time.get_ticks_msec()
 	if not _flow.is_empty() and now_ms - _flow_last >= FLOW_TICK_MS:
 		_flow_last = now_ms
@@ -352,6 +363,10 @@ func _ask(k: Vector2i) -> void:
 	var e = edits.get(key)
 	if e != null:
 		one[key] = e.duplicate()
+	if not _threads:
+		# sem thread: gera agora e entrega no proximo quadro (_collect)
+		_gdone.append([k, _serial, Gen.gen_chunk(k.x, k.y, one)])
+		return
 	_mutex.lock()
 	_gqueue.append([k, _serial, one])
 	_mutex.unlock()
@@ -367,6 +382,9 @@ func _ask_mesh(k: Vector2i) -> void:
 	_masked[k] = _serial
 	cd.dirty = true
 	var snap: Dictionary = _snapshot(cd)
+	if not _threads:
+		_mdone.append([k, _serial, Mesher.build(snap)])
+		return
 	_mutex.lock()
 	_mqueue.append([k, _serial, snap])
 	_mutex.unlock()

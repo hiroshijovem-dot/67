@@ -39,6 +39,7 @@ var agua_btn: Button
 var distancia_btn: Button
 var nuvens_btn: Button
 var fps_btn: Button
+var toque_btn: Button
 var som_btn: Button
 var tela_anterior: String = "main"
 
@@ -251,7 +252,10 @@ func _build_opcoes() -> Control:
 	_add(v, nuvens_btn)
 	fps_btn = _button("", 400, _girar_fps)
 	_add(v, fps_btn)
+	toque_btn = _button("", 400, _girar_toque)
+	_add(v, toque_btn)
 	_add(v, _text("Perto e sem nuvens rendem mais FPS em PCs fracos", 12, false, 1, Color(0.85, 0.85, 0.85)))
+	_add(v, _text("No celular, Automático liga os botões na tela sozinho", 12, false, 1, Color(0.85, 0.85, 0.85)))
 	_add(v, _spacer(12))
 	_add(v, _button("Voltar", 400, func() -> void: _show(tela_anterior)))
 	return _root
@@ -300,10 +304,16 @@ func _girar_fps() -> void:
 	_atualizar_otim_btns()
 
 
+func _girar_toque() -> void:
+	Ajustes.girar_toque()
+	_atualizar_otim_btns()
+
+
 func _atualizar_otim_btns() -> void:
 	distancia_btn.text = "Distância de desenho: " + Ajustes.nome_distancia()
 	nuvens_btn.text = "Nuvens: " + Ajustes.nome_nuvens()
 	fps_btn.text = "Limite de FPS: " + Ajustes.nome_fps()
+	toque_btn.text = "Controles de toque: " + Ajustes.nome_toque()
 
 
 func _create() -> void:

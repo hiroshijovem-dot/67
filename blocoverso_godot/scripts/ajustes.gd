@@ -27,9 +27,21 @@ static var distancia: int = 2
 static var fps: int = 2
 ## 0 = nuvens ligadas, 1 = desligadas
 static var nuvens: int = 0
+## controles de toque: 0 = automatico (liga sozinho no celular), 1 = ligado, 2 = desligado
+const TOQUE_NOMES := ["Automático", "Ligado", "Desligado"]
+static var toque: int = 0
+## true quando o aparelho e de toque (ver Toque.detectado); definido ao carregar
+static var _auto_toque: bool = false
 
 
 static func carregar() -> void:
+	_auto_toque = Toque.detectado()
+	if _auto_toque and not FileAccess.file_exists(ARQ):
+		# primeira vez no celular: ja comeca com a configuracao leve
+		agua = 0
+		distancia = 0
+		nuvens = 1
+		fps = 0
 	if FileAccess.file_exists(ARQ):
 		var f := FileAccess.open(ARQ, FileAccess.READ)
 		if f != null:
@@ -41,6 +53,7 @@ static func carregar() -> void:
 				distancia = clampi(int(d.get("distancia", 2)), 0, 2)
 				fps = clampi(int(d.get("fps", 2)), 0, 2)
 				nuvens = clampi(int(d.get("nuvens", 0)), 0, 1)
+				toque = clampi(int(d.get("toque", 0)), 0, 2)
 	aplicar_som()
 	aplicar_fps()
 
@@ -48,7 +61,7 @@ static func carregar() -> void:
 static func salvar() -> void:
 	var f := FileAccess.open(ARQ, FileAccess.WRITE)
 	if f != null:
-		f.store_string(JSON.stringify({"agua": agua, "som": som, "distancia": distancia, "fps": fps, "nuvens": nuvens}))
+		f.store_string(JSON.stringify({"agua": agua, "som": som, "distancia": distancia, "fps": fps, "nuvens": nuvens, "toque": toque}))
 		f.close()
 
 
@@ -121,4 +134,18 @@ static func nome_fps() -> String:
 
 static func nome_nuvens() -> String:
 	return "Ligadas" if nuvens == 0 else "Desligadas"
+
+
+## Controles de toque em uso agora: ligado, ou automatico num aparelho de toque.
+static func toque_ativo() -> bool:
+	return toque == 1 or (toque == 0 and _auto_toque)
+
+
+static func girar_toque() -> void:
+	toque = (toque + 1) % 3
+	salvar()
+
+
+static func nome_toque() -> String:
+	return TOQUE_NOMES[toque]
 
