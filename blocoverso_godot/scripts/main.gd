@@ -855,7 +855,7 @@ func _process(delta: float) -> void:
 	clima.update(dt)
 	_aplica_dia()
 	_aplica_clima()
-	_neva_no_chao(delta)
+	_neva_no_chao(dt)
 	_aplica_lua()
 	world.mat_water.set_shader_parameter("time", water_time)
 	world.mat_leaves.set_shader_parameter("time", water_time)

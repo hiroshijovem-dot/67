@@ -54,9 +54,12 @@ static func carregar() -> void:
 				fps = clampi(int(d.get("fps", 2)), 0, 2)
 				nuvens = clampi(int(d.get("nuvens", 0)), 0, 1)
 				toque = clampi(int(d.get("toque", 0)), 0, 2)
-	# navegador: sem threads, terreno e malha pesam no quadro principal. Sempre no raio "Perto".
+	# navegador (celular principalmente): sem threads e com a tela cheia de pixels, o jogo fica pesado.
+	# Sempre no modo leve: raio "Perto", agua simples e sem nuvens.
 	if OS.has_feature("web"):
 		distancia = 0
+		agua = 0
+		nuvens = 1
 	aplicar_som()
 	aplicar_fps()
 
