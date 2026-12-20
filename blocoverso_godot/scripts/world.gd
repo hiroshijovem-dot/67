@@ -120,9 +120,10 @@ func solid_at(x: int, y: int, z: int) -> bool:
 	return Blk.is_solid(cd.data[Gen.cidx(x & 15, y, z & 15)])
 
 
-## Para a camera: so bloco de chunk ja gerado tampa a visao. Chunk ainda nao gerado nao conta,
-## senao a camera da terceira pessoa encolhe ate a cabeca do jogador enquanto o mundo carrega.
-func solid_loaded_at(x: int, y: int, z: int) -> bool:
+## Para a camera da terceira pessoa: so bloco de chunk ja gerado tampa a visao, e folhagem nao conta.
+## Chunk nao gerado ou folha que bloqueasse faria a camera encolher ate a cabeca do jogador
+## (dentro da arvore ou enquanto o mundo carrega) e saltar de volta quando ele sai.
+func bloqueia_camera(x: int, y: int, z: int) -> bool:
 	if y < 0:
 		return true
 	if y >= Gen.CH:
@@ -130,7 +131,8 @@ func solid_loaded_at(x: int, y: int, z: int) -> bool:
 	var cd: ChunkData = chunks.get(Vector2i(x >> 4, z >> 4))
 	if cd == null:
 		return false
-	return Blk.is_solid(cd.data[Gen.cidx(x & 15, y, z & 15)])
+	var id: int = cd.data[Gen.cidx(x & 15, y, z & 15)]
+	return Blk.is_solid(id) and not Blk.is_foliage(id)
 
 
 func set_block(x: int, y: int, z: int, id: int) -> void:

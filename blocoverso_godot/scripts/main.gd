@@ -22,6 +22,7 @@ const SteveScript = preload("res://scripts/steve.gd")
 const DIST_3P := 4.0            # distancia da camera atras do olho, na terceira pessoa
 var steve = null
 var terceira: bool = false
+var cam_d: float = DIST_3P      # distancia atual da camera atras do olho: encolhe na hora numa parede, volta devagar
 var inv: Dictionary = {}
 var hot: Array = []
 var selected: int = 0
@@ -791,7 +792,7 @@ func _camera_terceira(olho: Vector3, dir: Vector3) -> Vector3:
 	var ultimo: Vector3 = olho
 	for i in range(1, passos + 1):
 		var p: Vector3 = olho.lerp(ideal, float(i) / passos)
-		if world.solid_loaded_at(floori(p.x), floori(p.y), floori(p.z)):
+		if world.bloqueia_camera(floori(p.x), floori(p.y), floori(p.z)):
 			return ultimo
 		ultimo = p
 	return ideal
@@ -834,7 +835,14 @@ func _process(delta: float) -> void:
 	camera.rotation = Vector3(player.pitch, player.yaw, player.roll)
 	var dir: Vector3 = -camera.global_transform.basis.z
 	# na terceira pessoa a camera fica atras do olho; a mira continua saindo do olho
-	var cam_pos: Vector3 = _camera_terceira(olho, dir) if terceira else olho
+	var cam_pos: Vector3 = olho
+	if terceira:
+		# a distancia so cresce devagar: parede aparece e a camera encolhe na hora, sem salto ao sair dela
+		var alvo_d: float = olho.distance_to(_camera_terceira(olho, dir))
+		cam_d = alvo_d if alvo_d < cam_d else minf(alvo_d, cam_d + dt * 5.0)
+		cam_pos = olho - dir * cam_d
+	else:
+		cam_d = DIST_3P
 	camera.position = cam_pos
 	target = world.raycast(olho, dir, 6.0)
 	if steve != null:
