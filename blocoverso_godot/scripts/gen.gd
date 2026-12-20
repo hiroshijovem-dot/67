@@ -32,7 +32,7 @@ const BIO_NAME := ["Planície", "Floresta", "Deserto", "Neve"]
 const TREE_CHANCE := [0.02, 0.07, 0.0, 0.02]
 const ORE_CELL := 8
 ## [id do minerio, chance por celula, y minimo, y maximo, raio]
-const ORES := [[23, 0.5, 2, 58, 2.1], [25, 0.38, 2, 40, 1.9], [26, 0.16, 2, 22, 1.6], [27, 0.07, 2, 12, 1.3]]
+const ORES := [[23, 0.5, 2, 58, 2.1], [25, 0.38, 2, 40, 1.9], [26, 0.16, 2, 22, 1.6], [27, 0.07, 2, 12, 1.3], [33, 0.05, 30, 58, 1.2]]
 
 static var fav_cache: Dictionary = {}
 static var bridge_cache: Dictionary = {}
@@ -1033,6 +1033,9 @@ static func gen_chunk(cx: int, cz: int, edits: Dictionary) -> ChunkData:
 			var bio: int = biome_at(bx + x, bz + z)
 			bio_arr[z * CS + x] = bio
 			var top: int = surface_block(h, bio)
+			# manchas de cascalho na areia da praia e do fundo do mar
+			if top == Blk.SAND and h <= SEA + 3 and JsNoise.fbm(float(bx + x) / 9.0 + 300.0, float(bz + z) / 9.0 + 300.0, 2) > 0.12:
+				top = Blk.GRAVEL
 			for y in range(h + 1):
 				var id: int = Blk.STONE
 				if y == h:
@@ -1043,6 +1046,10 @@ static func gen_chunk(cx: int, cz: int, edits: Dictionary) -> ChunkData:
 			for y in range(3, h - 3 + 1):
 				if cave[cidx(x, y, z)] == 1:
 					data[cidx(x, y, z)] = Blk.LAVA if y <= LAVA_Y else Blk.AIR
+			# piso de pedra sob a lava das cavernas vira obsidiana (lava que esfriou)
+			for y in range(4, LAVA_Y + 1):
+				if data[cidx(x, y, z)] == Blk.LAVA and data[cidx(x, y - 1, z)] == Blk.STONE and JsNoise.hash2(bx + x + 13, bz + z + y * 7) < 0.6:
+					data[cidx(x, y - 1, z)] = Blk.OBSIDIAN
 			for y in range(3, mini(60, h - 4) + 1):
 				var i: int = cidx(x, y, z)
 				if data[i] == Blk.STONE:

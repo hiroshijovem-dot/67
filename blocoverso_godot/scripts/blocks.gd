@@ -32,6 +32,10 @@ const CACTUS := 28
 const PINE := 29
 ## gelo dos icebergs: branco em todas as faces (a neve de terreno tem terra embaixo)
 const GELO := 30
+## cascalho (praia e fundo do mar), obsidiana (piso sob a lava das cavernas) e minerio de esmeralda (raro)
+const GRAVEL := 31
+const OBSIDIAN := 32
+const EMERALD_ORE := 33
 
 
 static func name_of(id: int) -> String:
@@ -64,6 +68,9 @@ static func name_of(id: int) -> String:
 		DIAMOND_ORE: return "Diamante"
 		CACTUS: return "Cacto"
 		PINE: return "Folhas de pinheiro"
+		GRAVEL: return "Cascalho"
+		OBSIDIAN: return "Obsidiana"
+		EMERALD_ORE: return "Minério de esmeralda"
 	return "?"
 
 
@@ -98,6 +105,9 @@ static func tiles_of(id: int) -> Array:
 		DIAMOND_ORE: return [27, 27, 27]
 		CACTUS: return [29, 28, 28]
 		PINE: return [30, 30, 30]
+		GRAVEL: return [32, 32, 32]
+		OBSIDIAN: return [33, 33, 33]
+		EMERALD_ORE: return [34, 34, 34]
 	return [0, 0, 0]
 
 

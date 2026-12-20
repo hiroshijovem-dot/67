@@ -7,7 +7,7 @@ extends RefCounted
 
 const TILE := 16
 const COLS := 8
-const ROWS := 4
+const ROWS := 5
 
 static var _img: Image = null
 static var _tex: ImageTexture = null
@@ -64,7 +64,7 @@ static func _imul(a: int, b: int) -> int:
 static func _build() -> void:
 	_img = Image.create(TILE * COLS, TILE * ROWS, false, Image.FORMAT_RGBA8)
 	_img.fill(Color(0, 0, 0, 0))
-	for t in [0, 2, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 14, 16, 17, 18, 13, 19, 20, 21, 22, 23, 25, 26, 27, 28, 29, 30, 24, 31]:
+	for t in [0, 2, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 14, 16, 17, 18, 13, 19, 20, 21, 22, 23, 25, 26, 27, 28, 29, 30, 24, 31, 32, 33, 34]:
 		_paint(t)
 	_tex = ImageTexture.create_from_image(_img)
 
@@ -232,6 +232,23 @@ static func _pixel(t: int, x: int, y: int, r: Mulb) -> Array:
 			return _plaster([96, 178, 102], x, y, r)
 		23:
 			return _ore([34, 34, 40], x, y, r)
+		32:
+			# cascalho: pedrinhas cinza de tons variados
+			var g32: Array = _jit([132, 128, 122], r, 26)
+			var peb32: float = JsNoise.hash2((x >> 2) * 5 + 3, (y >> 2) * 7 + 1)
+			if peb32 > 0.6:
+				g32 = _jit([164, 160, 152], r, 14)
+			elif peb32 < 0.3:
+				g32 = _jit([96, 92, 88], r, 14)
+			return [g32[0], g32[1], g32[2], 255.0]
+		33:
+			# obsidiana: preto roxo, com brilhos
+			var o33: Array = _jit([26, 20, 38], r, 10)
+			if JsNoise.hash2(x * 2 + 5, y * 3 + 9) > 0.85:
+				o33 = _jit([84, 60, 118], r, 16)
+			return [o33[0], o33[1], o33[2], 255.0]
+		34:
+			return _ore([46, 214, 94], x, y, r)
 		25:
 			return _ore([206, 160, 120], x, y, r)
 		26:
