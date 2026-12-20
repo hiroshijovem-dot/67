@@ -223,9 +223,14 @@ func _remesh(cx: int, cz: int) -> void:
 ## max_gen: pedidos novos de terreno por quadro. max_mesh: pedidos novos de malha por quadro.
 func update(px: float, pz: float, rd: int, max_gen: int, max_mesh: int) -> void:
 	if not _threads:
-		# sem threads, cada chunk gerado ou malhado trava o quadro: um por quadro
-		max_gen = mini(max_gen, 1)
-		max_mesh = mini(max_mesh, 1)
+		# sem threads, cada chunk gerado ou malhado trava o quadro: nunca os dois no mesmo quadro,
+		# um quadro gera um chunk e o seguinte malha outro (o pico de cada quadro cai pela metade)
+		if Engine.get_process_frames() % 2 == 0:
+			max_gen = mini(max_gen, 1)
+			max_mesh = 0
+		else:
+			max_gen = 0
+			max_mesh = mini(max_mesh, 1)
 	var now_ms: int = Time.get_ticks_msec()
 	if not _flow.is_empty() and now_ms - _flow_last >= FLOW_TICK_MS:
 		_flow_last = now_ms

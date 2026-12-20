@@ -36,7 +36,7 @@ static var _auto_toque: bool = false
 
 static func carregar() -> void:
 	_auto_toque = Toque.detectado()
-	if _auto_toque and not FileAccess.file_exists(ARQ):
+	if (_auto_toque or OS.has_feature("web")) and not FileAccess.file_exists(ARQ):
 		# primeira vez no celular: ja comeca com a configuracao leve
 		agua = 0
 		distancia = 0
@@ -54,6 +54,9 @@ static func carregar() -> void:
 				fps = clampi(int(d.get("fps", 2)), 0, 2)
 				nuvens = clampi(int(d.get("nuvens", 0)), 0, 1)
 				toque = clampi(int(d.get("toque", 0)), 0, 2)
+	# navegador: sem threads, terreno e malha pesam no quadro principal. Sempre no raio "Perto".
+	if OS.has_feature("web"):
+		distancia = 0
 	aplicar_som()
 	aplicar_fps()
 

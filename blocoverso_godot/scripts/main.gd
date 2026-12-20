@@ -209,8 +209,10 @@ func _start_world(entry: Dictionary) -> void:
 	player = Player.new(world)
 	_spawn_player(3.0)
 	# gera os chunks e as malhas em volta do jogador antes do primeiro quadro (senao ele cai no vazio)
-	world.load_now(player.x, player.z, 3)
-	world.build_now(player.x, player.z, 2)
+	# sem threads (navegador): entrar no mundo gera e malha so o vizinho; o resto entra um chunk por quadro
+	var sem_threads: bool = not world._threads
+	world.load_now(player.x, player.z, 1 if sem_threads else 3)
+	world.build_now(player.x, player.z, 1 if sem_threads else 2)
 	fish = Fishes.new(world)
 	add_child(fish)
 	bichos = Bichos.new(world)
