@@ -423,7 +423,6 @@ static func favela_lots(zx: int, zz: int) -> Dictionary:
 				"roof": _telhado_cor(ox, oz),
 				# tipo do teto: 0 laje (plana), 1 telhado de duas aguas em degraus, 2 piramide em degraus
 				"kind": 0 if JsNoise.hash2(ox + 21, oz + 4) < 0.2 else (2 if JsNoise.hash2(ox + 23, oz + 6) < 0.3 else 1),
-				"door": floori(JsNoise.hash2(ox + 5, oz + 7) * float(w - 2)),
 				"tank": JsNoise.hash2(ox + 13, oz + 1) < 0.35,
 				"lamp": JsNoise.hash2(ox + 2, oz + 11) < 0.5,
 				"chamine": JsNoise.hash2(ox + 31, oz + 9) < 0.5,
@@ -431,8 +430,8 @@ static func favela_lots(zx: int, zz: int) -> Dictionary:
 				"cama": Blk.TBLUE if JsNoise.hash2(ox + 41, oz + 3) < 0.5 else Blk.TPINK,
 				"pz": (d >> 1) if (d >= 6 and JsNoise.hash2(ox + 51, oz + 5) < 0.75) else -1,
 				"pdoor": 1 + floori(JsNoise.hash2(ox + 53, oz + 8) * float(w - 2)),
-				# so casas de 2 andares tem escada: a de 3 andares bloquearia a chegada do segundo andar
-				"escada": w >= 5 and fl == 2 and JsNoise.hash2(ox + 61, oz + 2) < 0.8,
+				# escada em degraus, um lance por andar: casa de 2 andares tem 1; de 3 andares tem 2 (precisa de fundo 5 ou mais)
+				"escada": w >= 5 and (fl == 2 or (fl == 3 and d >= 5)),
 				"mesa": JsNoise.hash2(ox + 63, oz + 4) < 0.7,
 				"fogao": JsNoise.hash2(ox + 65, oz + 6) < 0.6,
 				"estante": JsNoise.hash2(ox + 67, oz + 1) < 0.5,
@@ -507,16 +506,35 @@ static func _planta(L: Dictionary, f: int) -> Dictionary:
 				continue
 			p[_chave(dx, pz, 0)] = Blk.PLANKS
 			p[_chave(dx, pz, 1)] = Blk.PLANKS
-	# escada: degraus subindo ao longo do canto (1..3, 1); o teto deste andar fica aberto ali
+	# escada em degraus, um lance por andar. Terreo: sobe pela fileira 1 (x de 1 a 3), o teto fica aberto ali.
+	# 1o andar (casas de 3): sobe pela fileira 2, no sentido contrario, para nao tapar a chegada do lance de baixo.
 	if escada:
-		p[_chave(1, 1, 0)] = Blk.PLANKS
-		p[_chave(2, 1, 0)] = Blk.PLANKS
-		p[_chave(2, 1, 1)] = Blk.PLANKS
-		p[_chave(3, 1, 0)] = Blk.PLANKS
-		p[_chave(3, 1, 1)] = Blk.PLANKS
-		p[_chave(3, 1, 2)] = Blk.PLANKS
-		p[_chave(1, 1, 2)] = Blk.AIR
-		p[_chave(2, 1, 2)] = Blk.AIR
+		if f == 0:
+			p[_chave(1, 1, 0)] = Blk.PLANKS
+			p[_chave(2, 1, 0)] = Blk.PLANKS
+			p[_chave(2, 1, 1)] = Blk.PLANKS
+			p[_chave(3, 1, 0)] = Blk.PLANKS
+			p[_chave(3, 1, 1)] = Blk.PLANKS
+			p[_chave(3, 1, 2)] = Blk.PLANKS
+			p[_chave(1, 1, 2)] = Blk.AIR
+			p[_chave(1, 1, 1)] = Blk.AIR
+			p[_chave(2, 1, 2)] = Blk.AIR
+		else:
+			p[_chave(3, 2, 0)] = Blk.PLANKS
+			p[_chave(2, 2, 0)] = Blk.PLANKS
+			p[_chave(2, 2, 1)] = Blk.PLANKS
+			p[_chave(1, 2, 0)] = Blk.PLANKS
+			p[_chave(1, 2, 1)] = Blk.PLANKS
+			p[_chave(1, 2, 2)] = Blk.PLANKS
+			p[_chave(3, 2, 2)] = Blk.AIR
+			p[_chave(3, 2, 1)] = Blk.AIR
+			p[_chave(2, 2, 2)] = Blk.AIR
+	# passagem livre do lance que chega neste andar: nenhum movel nos degraus de chegada e na cabeca de quem sobe
+	if bool(L["escada"]) and f >= 1:
+		var chegada: Array = [[1, 1], [2, 1], [3, 1]] if f == 1 else [[3, 2], [2, 2], [1, 2]]
+		for c in chegada:
+			for r in [0, 1]:
+				p[_chave(int(c[0]), int(c[1]), r)] = Blk.AIR
 	# cama no quarto (fundo da casa): dois blocos coloridos
 	p[_chave(1, d - 2, 0)] = int(L["cama"])
 	p[_chave(2, d - 2, 0)] = int(L["cama"])
@@ -639,7 +657,7 @@ static func place_favelas(data: PackedByteArray, bx: int, bz: int) -> int:
 								id = int(L["wall"])
 								if r3 == 1 and not corner and (dx + dz) % 2 == 1:
 									id = Blk.GLASS
-								if dz == 0 and dx == int(L["door"]) + 1 and f == 0:
+								if dx == 0 and dz == 1 and f == 0:
 									id = Blk.LAMP if r3 == 2 else Blk.AIR
 							else:
 								# dentro: o plano do andar diz o que fica (paredes, escada, moveis); o resto e ar, ou laje no teto
