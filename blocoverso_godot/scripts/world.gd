@@ -120,6 +120,19 @@ func solid_at(x: int, y: int, z: int) -> bool:
 	return Blk.is_solid(cd.data[Gen.cidx(x & 15, y, z & 15)])
 
 
+## Para a camera: so bloco de chunk ja gerado tampa a visao. Chunk ainda nao gerado nao conta,
+## senao a camera da terceira pessoa encolhe ate a cabeca do jogador enquanto o mundo carrega.
+func solid_loaded_at(x: int, y: int, z: int) -> bool:
+	if y < 0:
+		return true
+	if y >= Gen.CH:
+		return false
+	var cd: ChunkData = chunks.get(Vector2i(x >> 4, z >> 4))
+	if cd == null:
+		return false
+	return Blk.is_solid(cd.data[Gen.cidx(x & 15, y, z & 15)])
+
+
 func set_block(x: int, y: int, z: int, id: int) -> void:
 	var keys := {}
 	if not _put(x, y, z, id, keys):

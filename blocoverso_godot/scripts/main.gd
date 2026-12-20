@@ -791,7 +791,7 @@ func _camera_terceira(olho: Vector3, dir: Vector3) -> Vector3:
 	var ultimo: Vector3 = olho
 	for i in range(1, passos + 1):
 		var p: Vector3 = olho.lerp(ideal, float(i) / passos)
-		if world.solid_at(floori(p.x), floori(p.y), floori(p.z)):
+		if world.solid_loaded_at(floori(p.x), floori(p.y), floori(p.z)):
 			return ultimo
 		ultimo = p
 	return ideal
