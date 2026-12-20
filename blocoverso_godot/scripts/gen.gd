@@ -415,6 +415,9 @@ static func favela_lots(zx: int, zz: int) -> Dictionary:
 			else:
 				wall = Blk.STONE
 			var fl: int = 1 + floori(JsNoise.hash2(ox + 5, oz + 3) * 3.0)
+			# casa que o telhado passaria do limite de altura do mundo sairia cortada: nao se poe
+			if hmax + fl * 3 + 3 >= CH:
+				continue
 			var lot: Dictionary = {
 				"i": i, "j": j, "ox": ox, "oz": oz, "w": w, "d": d, "base": hmax,
 				"fl": fl,
@@ -437,6 +440,10 @@ static func favela_lots(zx: int, zz: int) -> Dictionary:
 				"estante": JsNoise.hash2(ox + 67, oz + 1) < 0.5,
 			}
 			lot["top"] = hmax + fl * 3
+			# casa de 2 andares com escada: a escada sobe ate a laje, que vira terraco plano (sem caixa d'agua)
+			if bool(lot["escada"]) and fl == 2:
+				lot["kind"] = 0
+				lot["tank"] = false
 			var plantas: Array = []
 			for f in range(fl):
 				plantas.append(_planta(lot, f))
@@ -560,6 +567,18 @@ static func _planta(L: Dictionary, f: int) -> Dictionary:
 	_luz(p, w, d, [[w >> 1, fr_fim], [w >> 1, fr_ini + 1], [w - 2, fr_fim]])
 	if pz >= 0:
 		_luz(p, w, d, [[w >> 1, fu_fim], [w >> 1, fu_ini], [1, fu_fim]])
+	# casa de 2 andares com escada: o lance do 2o andar sobe pela fileira 2 ate a laje.
+	# Escrito por ultimo, para a mobilia nao tapar os degraus nem a cabeca de quem sobe.
+	if bool(L["escada"]) and int(L["fl"]) == 2 and f == 1:
+		p[_chave(3, 2, 0)] = Blk.PLANKS
+		p[_chave(2, 2, 0)] = Blk.PLANKS
+		p[_chave(2, 2, 1)] = Blk.PLANKS
+		p[_chave(1, 2, 0)] = Blk.PLANKS
+		p[_chave(1, 2, 1)] = Blk.PLANKS
+		p[_chave(1, 2, 2)] = Blk.PLANKS
+		p[_chave(3, 2, 1)] = Blk.AIR
+		p[_chave(3, 2, 2)] = Blk.AIR
+		p[_chave(2, 2, 2)] = Blk.AIR
 	return p
 
 
@@ -666,6 +685,9 @@ static func place_favelas(data: PackedByteArray, bx: int, bz: int) -> int:
 							_put(data, lx, lbase + rel, lz, id)
 						# teto em degraus: cada coluna sobe ate a altura dela; a laje tem so 1 bloco
 						var e: int = _altura_telhado(L, dx, dz, lw, ld)
+						# o lance de escada do 2o andar sobe pela laje: nessas duas colunas o teto fica aberto
+						if bool(L["escada"]) and lfl == 2 and dz == 2 and (dx == 1 or dx == 2):
+							continue
 						for k in range(e + 1):
 							_put(data, lx, ltop + 1 + k, lz, int(L["roof"]))
 							# chaminé de tijolo saindo do telhado (so casas com telhado inclinado)
