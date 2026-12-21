@@ -18,12 +18,12 @@ const BR_OFF := 60
 const FAV_Z := 64
 const FAV_P := 8
 const FAV_N := 7
-## Favelas: poucas e espalhadas, nao um anel em volta da ilha. Cada zona de FAV_Z blocos tem uma
+## Favelas: espalhadas pela ilha, nao um anel em volta dela. Cada zona de FAV_Z blocos tem uma
 ## favela com chance FAV_CHANCE, a uma distancia da praia entre FAV_BAND_LO e FAV_BAND_HI
 ## (perto ou longe, em qualquer lado da ilha).
-const FAV_CHANCE := 0.08
+const FAV_CHANCE := 0.15
 const FAV_BAND_LO := 14
-const FAV_BAND_HI := 170
+const FAV_BAND_HI := 230
 const BIO_PLAINS := 0
 const BIO_FOREST := 1
 const BIO_DESERT := 2
