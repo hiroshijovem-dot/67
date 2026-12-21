@@ -1,19 +1,25 @@
 extends Control
 ## Blocoverso Launcher: escolhe, baixa, atualiza e abre o jogo. Sem conta e sem multijogador.
-## Telas: Jogar, Instalacoes, Novidades, Configuracoes, Pasta do jogo e Sobre.
+## Telas: Jogar, Instalacoes, Novidades, Pasta do jogo, Configuracoes e Sobre.
 
-const PAGINAS := ["Jogar", "Instalações", "Novidades", "Configurações", "Pasta do jogo", "Sobre"]
+const PAGINAS := ["Jogar", "Instalações", "Novidades", "Pasta do jogo", "Configurações", "Sobre"]
+const ABAS_ESQ := ["Jogar", "Instalações", "Novidades", "Pasta do jogo"]
+const ABAS_DIR := ["Configurações", "Sobre"]
 
 var cfg: Dictionary = {}
 var raiz: String = ""
 var lista: Array = []           # versoes validas da lista (cache ou da internet)
 var novidades: Array = []
 var _paginas: Dictionary = {}
+var _abas: Dictionary = {}
 var _conteudo: MarginContainer
 var _status: Label
 var _barra: ProgressBar
 var _baixador: Baixador
 var _lista_req: HTTPRequest
+var _hero: Control
+var _hero_sub: Label
+var _cartoes: HBoxContainer
 var _escolha: OptionButton
 var _jogar_btn: Button
 var _jogar_info: Label
@@ -233,10 +239,10 @@ func _atualiza_jogar() -> void:
 		_escolha.select(_escolha.item_count - 1)
 	var nova: String = Versoes.mais_nova(lista)
 	if _escolha.item_count == 0:
-		_jogar_btn.text = "Baixar a última versão" if nova != "" else "Jogar"
+		_jogar_btn.text = ("Baixar a última versão" if nova != "" else "Jogar").to_upper()
 		_jogar_info.text = "Nenhuma versão instalada." + (" A última é %s." % nova if nova != "" else " Configure a lista de versões.")
 	else:
-		_jogar_btn.text = "Jogar " + _escolha.get_item_text(_escolha.selected)
+		_jogar_btn.text = ("Jogar " + _escolha.get_item_text(_escolha.selected)).to_upper()
 		if nova != "" and not instaladas.has(nova):
 			_jogar_info.text = "Há uma versão nova: %s. Atualize em Instalações." % nova
 		else:
@@ -250,7 +256,13 @@ func _atualiza_tudo() -> void:
 	_atualiza_jogar()
 	_monta_instalacoes()
 	_monta_novidades()
+	_monta_cartoes()
 	_pasta_label.text = "Pasta do jogo:\n" + raiz
+	var nova: String = Versoes.mais_nova(lista)
+	if nova != "":
+		_hero_sub.text = "Versão mais nova: %s   ·   %d versão(ões) na lista" % [nova, lista.size()]
+	else:
+		_hero_sub.text = "Configure a lista de versões em Configurações para baixar o jogo."
 
 
 func _monta_instalacoes() -> void:
@@ -306,6 +318,41 @@ func _monta_novidades() -> void:
 	_novidades_txt.text = t
 
 
+## Tres cartoes com as ultimas novidades, na tela Jogar.
+func _monta_cartoes() -> void:
+	for c in _cartoes.get_children():
+		_cartoes.remove_child(c)
+		c.queue_free()
+	if novidades.is_empty():
+		_cartoes.add_child(_texto("Nenhuma novidade ainda.", 13))
+		return
+	for n in novidades.slice(0, 3):
+		var cartao := PanelContainer.new()
+		cartao.add_theme_stylebox_override("panel", _caixa(Color(0.17, 0.18, 0.21), 12))
+		cartao.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cartao.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		var caixa := VBoxContainer.new()
+		caixa.add_theme_constant_override("separation", 4)
+		cartao.add_child(caixa)
+		var titulo := _texto(str(n["titulo"]), 15)
+		titulo.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		caixa.add_child(titulo)
+		var data := _texto(str(n["data"]), 11)
+		data.add_theme_color_override("font_color", Color(0.6, 0.62, 0.66))
+		caixa.add_child(data)
+		var resumo := _texto(_resumo(str(n["texto"]), 110), 12)
+		resumo.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		caixa.add_child(resumo)
+		_cartoes.add_child(cartao)
+
+
+func _resumo(t: String, limite: int) -> String:
+	var s: String = t.strip_edges()
+	if s.length() <= limite:
+		return s
+	return s.substr(0, limite).strip_edges() + "…"
+
+
 ## Texto vindo da lista nao pode abrir tags do RichTextLabel.
 func _seguro(s: String) -> String:
 	return s.replace("[", "[lb]")
@@ -354,7 +401,7 @@ func _salva_config() -> void:
 
 func _constroi_ui() -> void:
 	var fundo := ColorRect.new()
-	fundo.color = Color(0.13, 0.13, 0.14)
+	fundo.color = Color(0.10, 0.11, 0.13)
 	fundo.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	fundo.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(fundo)
@@ -364,61 +411,83 @@ func _constroi_ui() -> void:
 	corpo.add_theme_constant_override("separation", 0)
 	add_child(corpo)
 
-	var lateral := VBoxContainer.new()
-	lateral.custom_minimum_size = Vector2(190, 0)
-	lateral.add_theme_constant_override("separation", 6)
+	# coluna da esquerda: o bloco do jogo (por enquanto so existe um jogo)
+	var lateral := MarginContainer.new()
+	lateral.custom_minimum_size = Vector2(72, 0)
+	lateral.add_theme_constant_override("margin_left", 8)
+	lateral.add_theme_constant_override("margin_top", 8)
+	lateral.add_theme_constant_override("margin_right", 8)
 	corpo.add_child(lateral)
-	var marca := _texto("BLOCOVERSO", 22)
-	marca.add_theme_color_override("font_color", Color(1.0, 0.85, 0.25))
-	var marca_margem := MarginContainer.new()
-	marca_margem.add_theme_constant_override("margin_left", 16)
-	marca_margem.add_theme_constant_override("margin_top", 14)
-	marca_margem.add_theme_constant_override("margin_bottom", 8)
-	marca_margem.add_child(marca)
-	lateral.add_child(marca_margem)
-	for p in PAGINAS:
-		var b := Button.new()
-		b.text = p
-		b.custom_minimum_size = Vector2(0, 42)
-		b.pressed.connect(_mostra.bind(p))
-		lateral.add_child(b)
+	var tile := Button.new()
+	tile.text = "B"
+	tile.tooltip_text = "Blocoverso"
+	tile.custom_minimum_size = Vector2(56, 56)
+	tile.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	tile.focus_mode = Control.FOCUS_NONE
+	tile.add_theme_font_size_override("font_size", 26)
+	tile.add_theme_color_override("font_color", Color(0.15, 0.12, 0.05))
+	tile.add_theme_color_override("font_hover_color", Color(0.15, 0.12, 0.05))
+	for estado in ["normal", "hover", "pressed"]:
+		tile.add_theme_stylebox_override(estado, _caixa(Color(1.0, 0.85, 0.25)))
+	tile.pressed.connect(_mostra.bind("Jogar"))
+	lateral.add_child(tile)
 
 	var direita := VBoxContainer.new()
 	direita.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	direita.add_theme_constant_override("separation", 0)
 	corpo.add_child(direita)
 
+	# barra de abas no topo: as da esquerda e as de configuracao/sobre na direita
+	var topo := PanelContainer.new()
+	topo.add_theme_stylebox_override("panel", _caixa(Color(0.13, 0.14, 0.16), 0))
+	direita.add_child(topo)
+	var margem_topo := MarginContainer.new()
+	margem_topo.add_theme_constant_override("margin_left", 12)
+	margem_topo.add_theme_constant_override("margin_right", 12)
+	topo.add_child(margem_topo)
+	var abas := HBoxContainer.new()
+	abas.add_theme_constant_override("separation", 4)
+	margem_topo.add_child(abas)
+	for nome in ABAS_ESQ:
+		abas.add_child(_nova_aba(nome))
+	var meio := Control.new()
+	meio.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	abas.add_child(meio)
+	for nome in ABAS_DIR:
+		abas.add_child(_nova_aba(nome))
+
 	_conteudo = MarginContainer.new()
 	_conteudo.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_conteudo.add_theme_constant_override("margin_left", 24)
-	_conteudo.add_theme_constant_override("margin_top", 20)
-	_conteudo.add_theme_constant_override("margin_right", 24)
-	_conteudo.add_theme_constant_override("margin_bottom", 12)
+	_conteudo.add_theme_constant_override("margin_left", 22)
+	_conteudo.add_theme_constant_override("margin_top", 14)
+	_conteudo.add_theme_constant_override("margin_right", 22)
+	_conteudo.add_theme_constant_override("margin_bottom", 6)
 	direita.add_child(_conteudo)
 
 	_paginas["Jogar"] = _pagina_jogar()
 	_paginas["Instalações"] = _pagina_instalacoes()
 	_paginas["Novidades"] = _pagina_novidades()
-	_paginas["Configurações"] = _pagina_configuracoes()
 	_paginas["Pasta do jogo"] = _pagina_pasta()
+	_paginas["Configurações"] = _pagina_configuracoes()
 	_paginas["Sobre"] = _pagina_sobre()
 	for p in PAGINAS:
 		_conteudo.add_child(_paginas[p])
 
+	# rodape: progresso do download e a mensagem de status
 	var rodape := VBoxContainer.new()
 	rodape.add_theme_constant_override("separation", 4)
 	var margem := MarginContainer.new()
-	margem.add_theme_constant_override("margin_left", 24)
-	margem.add_theme_constant_override("margin_right", 24)
-	margem.add_theme_constant_override("margin_bottom", 10)
+	margem.add_theme_constant_override("margin_left", 22)
+	margem.add_theme_constant_override("margin_right", 22)
+	margem.add_theme_constant_override("margin_bottom", 8)
 	margem.add_child(rodape)
 	direita.add_child(margem)
 	_barra = ProgressBar.new()
-	_barra.custom_minimum_size = Vector2(0, 16)
+	_barra.custom_minimum_size = Vector2(0, 10)
+	_barra.show_percentage = false
 	_barra.visible = false
 	rodape.add_child(_barra)
-	_status = _texto("", 14)
-	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_status = _texto("", 13)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rodape.add_child(_status)
 
@@ -440,38 +509,149 @@ func _constroi_ui() -> void:
 	add_child(_confirma)
 
 
+func _nova_aba(nome: String) -> Button:
+	var b := Button.new()
+	b.text = nome
+	b.custom_minimum_size = Vector2(0, 46)
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(_mostra.bind(nome))
+	_abas[nome] = b
+	return b
+
+
+## Aba ativa fica com o traco verde embaixo, como nos lançadores de jogo.
+func _estilo_aba(b: Button, ativa: bool) -> void:
+	var s := StyleBoxFlat.new()
+	s.bg_color = Color(0, 0, 0, 0)
+	s.border_width_bottom = 3
+	s.border_color = Color(0.45, 0.85, 0.30) if ativa else Color(0, 0, 0, 0)
+	s.set_content_margin_all(8)
+	b.add_theme_stylebox_override("normal", s)
+	b.add_theme_stylebox_override("hover", s)
+	b.add_theme_stylebox_override("pressed", s)
+	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	b.add_theme_color_override("font_color", Color(1, 1, 1) if ativa else Color(0.68, 0.70, 0.74))
+	b.add_theme_color_override("font_hover_color", Color(1, 1, 1))
+	b.add_theme_font_size_override("font_size", 15)
+
+
+## Caixa de cor com cantos arredondados: fundo de botoes, cartoes e barras.
+func _caixa(cor: Color, margem: int = 8) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = cor
+	s.set_corner_radius_all(6)
+	s.set_content_margin_all(margem)
+	return s
+
+
 func _mostra(nome: String) -> void:
 	for p in _paginas:
 		_paginas[p].visible = (p == nome)
+	for p in _abas:
+		_estilo_aba(_abas[p], p == nome)
 
 
-func _pagina(titulo: String) -> VBoxContainer:
+func _pagina() -> VBoxContainer:
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 12)
 	v.visible = false
-	v.add_child(_titulo(titulo))
 	return v
 
 
 func _pagina_jogar() -> Control:
-	var v := _pagina("Jogar")
+	var v := _pagina()
+
+	# banner: ceu, nuvens e um pedaco de terreno desenhado com blocos
+	_hero = Control.new()
+	_hero.custom_minimum_size = Vector2(0, 240)
+	_hero.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_hero.clip_contents = true
+	_hero.draw.connect(_desenha_hero)
+	v.add_child(_hero)
+	var textos := MarginContainer.new()
+	textos.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	textos.add_theme_constant_override("margin_left", 22)
+	textos.add_theme_constant_override("margin_bottom", 16)
+	_hero.add_child(textos)
+	var legenda := VBoxContainer.new()
+	legenda.alignment = BoxContainer.ALIGNMENT_END
+	legenda.add_theme_constant_override("separation", 2)
+	textos.add_child(legenda)
+	var titulo := _texto("BLOCOVERSO", 44)
+	titulo.add_theme_color_override("font_color", Color(1.0, 0.85, 0.25))
+	titulo.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
+	titulo.add_theme_constant_override("shadow_offset_x", 3)
+	titulo.add_theme_constant_override("shadow_offset_y", 3)
+	legenda.add_child(titulo)
+	_hero_sub = _texto("", 15)
+	_hero_sub.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
+	_hero_sub.add_theme_constant_override("shadow_offset_x", 1)
+	_hero_sub.add_theme_constant_override("shadow_offset_y", 1)
+	legenda.add_child(_hero_sub)
+
+	# barra de jogar: escolha da versao a esquerda, botao grande no meio, aviso a direita
+	var barra := HBoxContainer.new()
+	barra.add_theme_constant_override("separation", 14)
+	v.add_child(barra)
 	_escolha = OptionButton.new()
-	_escolha.custom_minimum_size = Vector2(420, 36)
+	_escolha.custom_minimum_size = Vector2(190, 52)
 	_escolha.item_selected.connect(func(_i: int) -> void: _atualiza_jogar())
-	v.add_child(_escolha)
+	barra.add_child(_escolha)
 	_jogar_btn = Button.new()
-	_jogar_btn.custom_minimum_size = Vector2(420, 60)
-	_jogar_btn.add_theme_font_size_override("font_size", 20)
+	_jogar_btn.custom_minimum_size = Vector2(300, 52)
+	_jogar_btn.add_theme_font_size_override("font_size", 22)
+	_jogar_btn.add_theme_color_override("font_color", Color.WHITE)
+	_jogar_btn.add_theme_color_override("font_disabled_color", Color(0.62, 0.63, 0.66))
+	_jogar_btn.add_theme_stylebox_override("normal", _caixa(Color(0.33, 0.68, 0.20), 10))
+	_jogar_btn.add_theme_stylebox_override("hover", _caixa(Color(0.40, 0.76, 0.26), 10))
+	_jogar_btn.add_theme_stylebox_override("pressed", _caixa(Color(0.26, 0.55, 0.16), 10))
+	_jogar_btn.add_theme_stylebox_override("disabled", _caixa(Color(0.27, 0.28, 0.30), 10))
 	_jogar_btn.pressed.connect(_on_jogar_pressionado)
-	v.add_child(_jogar_btn)
-	_jogar_info = _texto("", 14)
-	_jogar_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	v.add_child(_jogar_info)
+	barra.add_child(_jogar_btn)
+	_jogar_info = _texto("", 13)
+	_jogar_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_jogar_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	barra.add_child(_jogar_info)
+
+	var rotulo := _texto("Novidades recentes", 15)
+	rotulo.add_theme_color_override("font_color", Color(0.75, 0.77, 0.80))
+	v.add_child(rotulo)
+	_cartoes = HBoxContainer.new()
+	_cartoes.add_theme_constant_override("separation", 12)
+	v.add_child(_cartoes)
 	return v
 
 
+## Desenha o banner: ceu, nuvens e terreno em blocos (o mesmo jeito de bloco do jogo).
+func _desenha_hero() -> void:
+	var w: float = _hero.size.x
+	var h: float = _hero.size.y
+	var tam := 34.0
+	_hero.draw_rect(Rect2(0, 0, w, h), Color(0.42, 0.66, 0.95))
+	_hero.draw_rect(Rect2(w * 0.10, 26, 120, 24), Color(1, 1, 1, 0.9))
+	_hero.draw_rect(Rect2(w * 0.46, 52, 160, 26), Color(1, 1, 1, 0.9))
+	_hero.draw_rect(Rect2(w * 0.78, 20, 110, 22), Color(1, 1, 1, 0.9))
+	var topo: int = int(floor(h * 0.45 / tam))
+	_hero.draw_rect(Rect2(0, topo * tam, w, h), Color(0.12, 0.10, 0.08))
+	for ly in range(topo, int(ceil(h / tam))):
+		for lx in range(int(ceil(w / tam)) + 1):
+			var base := Color(0.36, 0.66, 0.24)  # grama
+			if ly > topo:
+				base = Color(0.48, 0.32, 0.19)  # terra
+			if ly > topo + 2:
+				base = Color(0.50, 0.50, 0.53)  # pedra
+			var k: float = 0.85 + 0.25 * _ruido(lx, ly)
+			_hero.draw_rect(Rect2(lx * tam, ly * tam, tam - 2, tam - 2), Color(base.r * k, base.g * k, base.b * k))
+	_hero.draw_rect(Rect2(0, h * 0.55, w, h * 0.45), Color(0, 0, 0, 0.30))
+
+
+## Numero entre 0 e 1 fixo para cada posicao: o banner fica igual em toda abertura.
+func _ruido(x: int, y: int) -> float:
+	return fposmod(sin(x * 12.9898 + y * 78.233) * 43758.5453, 1.0)
+
+
 func _pagina_instalacoes() -> Control:
-	var v := _pagina("Instalações")
+	var v := _pagina()
 	var rolagem := ScrollContainer.new()
 	rolagem.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_child(rolagem)
@@ -483,7 +663,7 @@ func _pagina_instalacoes() -> Control:
 
 
 func _pagina_novidades() -> Control:
-	var v := _pagina("Novidades")
+	var v := _pagina()
 	_novidades_txt = RichTextLabel.new()
 	_novidades_txt.bbcode_enabled = true
 	_novidades_txt.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -492,7 +672,7 @@ func _pagina_novidades() -> Control:
 
 
 func _pagina_configuracoes() -> Control:
-	var v := _pagina("Configurações")
+	var v := _pagina()
 	v.add_child(_texto("Endereço da lista de versões (JSON):", 14))
 	_url_edit = LineEdit.new()
 	_url_edit.placeholder_text = "https://... (deixe em branco se ainda não tiver)"
@@ -526,7 +706,7 @@ func _pagina_configuracoes() -> Control:
 
 
 func _pagina_pasta() -> Control:
-	var v := _pagina("Pasta do jogo")
+	var v := _pagina()
 	_pasta_label = _texto("", 14)
 	_pasta_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	v.add_child(_pasta_label)
@@ -545,17 +725,10 @@ func _pagina_pasta() -> Control:
 
 
 func _pagina_sobre() -> Control:
-	var v := _pagina("Sobre")
+	var v := _pagina()
 	v.add_child(_texto("Blocoverso Launcher  ·  versão %s" % Caminhos.VERSAO_LAUNCHER, 15))
 	v.add_child(_texto("Escolhe, baixa, atualiza e abre o Blocoverso.\nSem conta, sem login e sem servidor próprio: a lista de versões é a que você configurar.", 14))
 	return v
-
-
-func _titulo(t: String) -> Label:
-	var l := _texto(t, 26)
-	l.add_theme_color_override("font_color", Color(1.0, 0.85, 0.25))
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	return l
 
 
 func _texto(t: String, tamanho: int) -> Label:
