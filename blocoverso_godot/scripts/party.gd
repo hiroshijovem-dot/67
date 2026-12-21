@@ -21,6 +21,12 @@ signal bloco_pedido(x: int, y: int, z: int, id: int)
 signal posicoes_chegaram(dados: Dictionary)
 ## hora do dia e chuva (0 a 1) que vieram do host
 signal hora_chegou(dia: float, dias: int, chuva: float)
+## Criaturas (so o host manda): bichos, monstros e flechas. Dano em quem esta na party. Itens de um bicho que o cliente matou.
+signal criaturas_chegaram(bichos: PackedFloat32Array, monstros: Array, flechas: PackedFloat32Array)
+signal dano_chegou(valor: float)
+signal recebeu_itens(carne: int, drops: Array)
+signal golpe_monstro_pedido(quem: int, id: int, dano: float, olho: Vector3)
+signal golpe_bicho_pedido(quem: int, indice: int, dano: float, olho: Vector3)
 ## saiu da party (por qualquer motivo): a main sai do mundo remoto se estiver nele
 signal saiu
 
@@ -473,6 +479,82 @@ func _posicoes_todos(dados: Dictionary) -> void:
 func _hora(dia: float, dias: int, chuva: float) -> void:
 	if not e_host:
 		hora_chegou.emit(dia, dias, chuva)
+
+
+# ---------------------------------------------------------------- criaturas (bichos, monstros, flechas)
+
+## Posicoes dos jogadores (host): {id: [Vector3, yaw]}. O host tambem esta la, com id 1.
+func posicoes_atuais() -> Dictionary:
+	return _posicoes
+
+
+## Host: manda o estado das criaturas a todos da party, 10 vezes por segundo. Sem garantia: a proxima logo chega.
+func envia_criaturas(b: PackedFloat32Array, m: Array, f: PackedFloat32Array) -> void:
+	if codigo == "" or not e_host or not mundo_aberto or jogadores.size() <= 1:
+		return
+	_criaturas.rpc(b, m, f)
+
+
+@rpc("authority", "unreliable")
+func _criaturas(b: PackedFloat32Array, m: Array, f: PackedFloat32Array) -> void:
+	if not e_host:
+		criaturas_chegaram.emit(b, m, f)
+
+
+## Host: um monstro bateu num jogador da party. O id 1 e o proprio host, que sofre direto.
+func envia_dano(quem: int, valor: float) -> void:
+	if e_host and quem != 1 and jogadores.has(quem):
+		_dano.rpc_id(quem, valor)
+
+
+@rpc("authority", "reliable")
+func _dano(valor: float) -> void:
+	if not e_host:
+		dano_chegou.emit(valor)
+
+
+## Cliente: bateu num monstro (id dado pelo host) com o olho nessa posicao.
+func envia_golpe_monstro(id: int, dano: float, olho: Vector3) -> void:
+	if codigo == "" or e_host or _peer == null:
+		return
+	_golpe_monstro.rpc_id(1, id, dano, olho)
+
+
+@rpc("any_peer", "reliable")
+func _golpe_monstro(id: int, dano: float, olho: Vector3) -> void:
+	if not e_host or not mundo_aberto:
+		return
+	var quem: int = multiplayer.get_remote_sender_id()
+	if jogadores.has(quem):
+		golpe_monstro_pedido.emit(quem, id, dano, olho)
+
+
+## Cliente: bateu num bicho (indice dado pelo host) com o olho nessa posicao.
+func envia_golpe_bicho(indice: int, dano: float, olho: Vector3) -> void:
+	if codigo == "" or e_host or _peer == null:
+		return
+	_golpe_bicho.rpc_id(1, indice, dano, olho)
+
+
+@rpc("any_peer", "reliable")
+func _golpe_bicho(indice: int, dano: float, olho: Vector3) -> void:
+	if not e_host or not mundo_aberto:
+		return
+	var quem: int = multiplayer.get_remote_sender_id()
+	if jogadores.has(quem):
+		golpe_bicho_pedido.emit(quem, indice, dano, olho)
+
+
+## Host: manda a carne e os itens de um bicho a quem o matou.
+func envia_recebe(quem: int, carne: int, drops: Array) -> void:
+	if e_host and quem != 1 and jogadores.has(quem):
+		_recebe.rpc_id(quem, carne, drops)
+
+
+@rpc("authority", "reliable")
+func _recebe(carne: int, drops: Array) -> void:
+	if not e_host:
+		recebeu_itens.emit(carne, drops)
 
 
 # ---------------------------------------------------------------- estado de cada jogador (inventario, vida, fome)

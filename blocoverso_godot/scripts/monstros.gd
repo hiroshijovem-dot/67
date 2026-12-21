@@ -40,6 +40,10 @@ var _flecha_malha: BoxMesh = null          # malha e material da flecha: criados
 var _flecha_mat: StandardMaterial3D = null
 var _modelos: Dictionary = {}
 var _nasce_t: float = 0.0
+## Cliente da party: nao simula; os monstros e as flechas vem do host.
+var cliente: bool = false
+var _proximo_id: int = 1
+var flechas_cli: Array = []
 
 
 func _init(w) -> void:
@@ -49,13 +53,17 @@ func _init(w) -> void:
 ## Um monstro: no (raiz), tipo, pos (pes), yaw, vida, cool (tempo ate o proximo golpe), hit (piscando),
 ## morto (-1 vivo; senao tempo caindo), passo, ataque (braco levantado), persegue, anda, pe/bracos (articulacoes),
 ## malhas (para piscar), modelo (texturas).
-func update(dt: float, px: float, py: float, pz: float, luz: float) -> float:
-	var p := Vector3(px, py, pz)
-	var dano := 0.0
+## alvos: [{"id", "pos"}] dos jogadores no mundo (o host e o id 1). Cada monstro ataca o jogador mais perto.
+## Devolve o dano por jogador: {id: dano}. No cliente nao simula e devolve vazio.
+func update(dt: float, alvos: Array, luz: float) -> Dictionary:
+	if cliente:
+		_anima_cliente(dt)
+		return {}
+	var danos: Dictionary = {}
 	_nasce_t -= dt
-	if luz < LUZ_NOITE and _nasce_t <= 0.0 and lista.size() < MAX:
+	if luz < LUZ_NOITE and _nasce_t <= 0.0 and lista.size() < MAX and not alvos.is_empty():
 		_nasce_t = NASCE_CADA
-		_tenta_nascer(p)
+		_tenta_nascer(_alvo_sorteado(alvos))
 	for i in range(lista.size() - 1, -1, -1):
 		var m: Dictionary = lista[i]
 		if m.morto >= 0.0:
@@ -65,15 +73,17 @@ func update(dt: float, px: float, py: float, pz: float, luz: float) -> float:
 				m.no.queue_free()
 				lista.remove_at(i)
 			continue
-		var d: float = Vector2(m.pos.x - px, m.pos.z - pz).length()
+		var a: Dictionary = _mais_perto(m.pos, alvos)
+		var d: float = Vector2(m.pos.x - a.pos.x, m.pos.z - a.pos.z).length()
 		if d > SUMIU or (luz > LUZ_DIA and d > 22.0):
 			m.no.queue_free()
 			lista.remove_at(i)
 			continue
-		dano += _age(m, dt, p)
+		m.alvo = a.id
+		_soma(danos, a.id, _age(m, dt, a.pos))
 		_anima(m, dt)
-	dano += _flechas(dt, p)
-	return dano
+	_soma_todos(danos, _flechas(dt, alvos))
+	return danos
 
 
 ## Indice do monstro vivo mais perto na frente do olhar, a ate alcance blocos; -1 se nenhum. Nao causa dano.
@@ -99,7 +109,20 @@ func acerta(olho: Vector3, dir: Vector3, dano: float, alcance: float = 3.6) -> b
 	var melhor := mira(olho, dir, alcance)
 	if melhor < 0:
 		return false
-	var m: Dictionary = lista[melhor]
+	_golpe(lista[melhor], dano, olho)
+	return true
+
+
+## Golpe de um cliente da party, pelo id do monstro (so o host chama). Exige o monstro vivo e perto de quem bateu.
+func golpe_remoto(id: int, dano: float, olho: Vector3) -> bool:
+	var m: Dictionary = _do_id(id)
+	if m.is_empty() or m.morto >= 0.0 or m.pos.distance_to(olho) > 6.0:
+		return false
+	_golpe(m, dano, olho)
+	return true
+
+
+func _golpe(m: Dictionary, dano: float, olho: Vector3) -> void:
 	m.vida -= dano
 	m.hit = 0.22
 	# empurrao para longe de quem bateu, sem entrar em parede
@@ -111,7 +134,6 @@ func acerta(olho: Vector3, dir: Vector3, dano: float, alcance: float = 3.6) -> b
 			m.pos = Vector3(m.pos.x + n.x, g, m.pos.z + n.y)
 	if m.vida <= 0.0:
 		m.morto = 0.0
-	return true
 
 
 ## Quantos monstros estao vivos (para depurar e testar).
@@ -147,7 +169,7 @@ func _escolhe() -> int:
 	return ARANHA
 
 
-func _cria(tipo: int, pe: Vector3) -> void:
+func _cria(tipo: int, pe: Vector3, id_forca: int = -1) -> void:
 	var sp: Dictionary = _modelo(tipo)
 	var no := Node3D.new()
 	add_child(no)
@@ -173,8 +195,12 @@ func _cria(tipo: int, pe: Vector3) -> void:
 			canela.position = Vector3(0.0, -3.0 * Modelo.PX, 0.0)
 			joelho.add_child(canela)
 			m["malhas"].append(canela)
+	var id_mon: int = id_forca
+	if id_mon < 0:
+		id_mon = _proximo_id
+		_proximo_id += 1
 	var mon: Dictionary = {
-		"no": no, "tipo": tipo, "pos": pe, "yaw": randf() * TAU,
+		"id": id_mon, "alvo": 1, "no": no, "tipo": tipo, "pos": pe, "yaw": randf() * TAU,
 		"vida": VIDA[tipo], "cool": randf_range(0.3, 1.2), "hit": 0.0, "morto": -1.0,
 		"passo": randf() * TAU, "ataque": 0.0, "persegue": false, "anda": false,
 		"vagueia": randf_range(1.0, 3.0), "pisca": false,
@@ -294,7 +320,13 @@ func _pe(x: float, z: float, yf: float) -> float:
 func _atira(m: Dictionary, p: Vector3) -> void:
 	var origem: Vector3 = m.pos + Vector3(0.0, 1.6, 0.0)
 	var v: Vector3 = (p + Vector3(0.0, 0.9, 0.0) - origem).normalized() * FLECHA_VEL
-	# a malha e o material sao os mesmos para todas as flechas: nao cria objeto novo a cada tiro
+	var no: MeshInstance3D = _nova_flecha_no()
+	no.position = origem
+	flechas.append({"no": no, "pos": origem, "vel": v, "vida": FLECHA_VIDA, "alvo": m.get("alvo", 1)})
+
+
+## No de uma flecha. A malha e o material sao os mesmos para todas: nao cria objeto novo a cada tiro.
+func _nova_flecha_no() -> MeshInstance3D:
 	if _flecha_malha == null:
 		_flecha_malha = BoxMesh.new()
 		_flecha_malha.size = Vector3(0.06, 0.06, 0.5)
@@ -304,29 +336,154 @@ func _atira(m: Dictionary, p: Vector3) -> void:
 	no.mesh = _flecha_malha
 	no.material_override = _flecha_mat
 	add_child(no)
-	no.position = origem
-	flechas.append({"no": no, "pos": origem, "vel": v, "vida": FLECHA_VIDA})
+	return no
 
 
-## Move as flechas; devolve o dano que acertaram no jogador. Some ao bater num bloco ou na vida acabar.
-func _flechas(dt: float, p: Vector3) -> float:
-	var dano := 0.0
-	var alvo: Vector3 = p + Vector3(0.0, 0.9, 0.0)
+## Move as flechas; devolve o dano que acertaram em cada jogador: {id: dano}.
+## Some ao bater num bloco, na vida acabar, ou quando o jogador que mirava nao esta mais no mundo.
+func _flechas(dt: float, alvos: Array) -> Dictionary:
+	var danos: Dictionary = {}
 	for i in range(flechas.size() - 1, -1, -1):
 		var f: Dictionary = flechas[i]
+		var a: Dictionary = _do_alvo(int(f.alvo), alvos)
 		f.vida -= dt
 		f.pos = f.pos + f.vel * dt
 		var bateu: bool = Blk.is_solid(world.get_block(floori(f.pos.x), floori(f.pos.y), floori(f.pos.z)))
-		var acertou: bool = f.pos.distance_to(alvo) < 0.6
+		var acertou: bool = not a.is_empty() and f.pos.distance_to(a.pos + Vector3(0.0, 0.9, 0.0)) < 0.6
 		if acertou:
-			dano += FLECHA_DANO
-		if f.vida <= 0.0 or bateu or acertou:
+			_soma(danos, int(f.alvo), FLECHA_DANO)
+		if f.vida <= 0.0 or bateu or acertou or a.is_empty():
 			f.no.queue_free()
 			flechas.remove_at(i)
 			continue
 		f.no.position = f.pos
 		f.no.look_at(f.pos + f.vel, Vector3.UP)
-	return dano
+	return danos
+
+
+## Jogador da lista de alvos mais perto de p (no plano). Sem alvo, devolve o proprio p como o id 1.
+func _mais_perto(p: Vector3, alvos: Array) -> Dictionary:
+	var melhor: Dictionary = {"id": 1, "pos": p}
+	var md: float = INF
+	for a in alvos:
+		var q: Vector3 = a["pos"]
+		var d: float = Vector2(q.x - p.x, q.z - p.z).length()
+		if d < md:
+			md = d
+			melhor = a
+	return melhor
+
+
+func _alvo_sorteado(alvos: Array) -> Vector3:
+	if alvos.is_empty():
+		return Vector3.ZERO
+	return alvos[randi() % alvos.size()]["pos"]
+
+
+func _do_alvo(id: int, alvos: Array) -> Dictionary:
+	for a in alvos:
+		if int(a["id"]) == id:
+			return a
+	return {}
+
+
+func _do_id(id: int) -> Dictionary:
+	for m in lista:
+		if int(m.id) == id:
+			return m
+	return {}
+
+
+func _soma(danos: Dictionary, id: int, v: float) -> void:
+	if v > 0.0:
+		danos[id] = float(danos.get(id, 0.0)) + v
+
+
+func _soma_todos(danos: Dictionary, outros: Dictionary) -> void:
+	for k in outros:
+		_soma(danos, int(k), float(outros[k]))
+
+
+## Snapshot para os clientes: um item por monstro vivo ou morrendo.
+func snapshot() -> Array:
+	var r: Array = []
+	for m in lista:
+		r.append([m.id, m.tipo, m.pos.x, m.pos.y, m.pos.z, m.yaw, m.vida, m.morto, m.passo,
+			1.0 if m.anda else 0.0, m.ataque, m.hit, 1.0 if m.persegue else 0.0])
+	return r
+
+
+## Snapshot das flechas: 6 numeros por flecha (posicao e velocidade).
+func snapshot_flechas() -> PackedFloat32Array:
+	var r := PackedFloat32Array()
+	for f in flechas:
+		var p: Vector3 = f.pos
+		var v: Vector3 = f.vel
+		for x in [p.x, p.y, p.z, v.x, v.y, v.z]:
+			r.append(x)
+	return r
+
+
+## Cliente: guarda os monstros que o host mandou. Cria os que faltam e tira os que sumiram.
+func aplica(dados: Array) -> void:
+	var vistos: Dictionary = {}
+	for d in dados:
+		var id: int = int(d[0])
+		vistos[id] = true
+		var m: Dictionary = _do_id(id)
+		if m.is_empty():
+			_cria(int(d[1]), Vector3(d[2], d[3], d[4]), id)
+			m = _do_id(id)
+			m.yaw = float(d[5])
+			m.passo = float(d[8])
+		m.alvo_pos = Vector3(d[2], d[3], d[4])
+		m.alvo_yaw = float(d[5])
+		m.vida = float(d[6])
+		m.morto = float(d[7])
+		m.anda = float(d[9]) > 0.5
+		m.ataque = float(d[10])
+		m.hit = float(d[11])
+		m.persegue = float(d[12]) > 0.5
+		if m.pos.distance_to(m.alvo_pos) > 4.0:
+			m.pos = m.alvo_pos
+	for i in range(lista.size() - 1, -1, -1):
+		if not vistos.has(int(lista[i].id)):
+			lista[i].no.queue_free()
+			lista.remove_at(i)
+
+
+## Cliente: as flechas do host. Cria ou tira nos para bater com a quantidade e so desliza a posicao.
+func aplica_flechas(dados: PackedFloat32Array) -> void:
+	var n: int = int(dados.size() / 6)
+	while flechas_cli.size() < n:
+		flechas_cli.append({"no": _nova_flecha_no(), "pos": Vector3.ZERO, "alvo": Vector3.ZERO, "vel": Vector3.FORWARD})
+	while flechas_cli.size() > n:
+		var sobra: Dictionary = flechas_cli.pop_back()
+		sobra.no.queue_free()
+	for i in range(n):
+		var fc: Dictionary = flechas_cli[i]
+		var k: int = i * 6
+		fc.alvo = Vector3(dados[k], dados[k + 1], dados[k + 2])
+		fc.vel = Vector3(dados[k + 3], dados[k + 4], dados[k + 5])
+		if fc.pos.distance_to(fc.alvo) > 4.0:
+			fc.pos = fc.alvo
+
+
+func _anima_cliente(dt: float) -> void:
+	var f: float = minf(1.0, dt * 10.0)
+	for m in lista:
+		if m.morto < 0.0:
+			m.pos = m.pos.lerp(m.alvo_pos, f)
+			m.yaw = lerp_angle(m.yaw, m.alvo_yaw, f)
+			if m.anda:
+				m.passo += dt * VEL[m.tipo] * 3.0
+		else:
+			m.no.rotation.z = minf(PI * 0.5, m.morto * 3.0)
+		_anima(m, dt)
+	for fc in flechas_cli:
+		fc.pos = fc.pos.lerp(fc.alvo, f)
+		fc.no.position = fc.pos
+		fc.no.look_at(fc.pos + fc.vel, Vector3.UP)
 
 
 # ---------------------------------------------------------------- animacao

@@ -45,6 +45,11 @@ var morto_t := PackedFloat32Array()  # segundos que faltam para nascer outro, qu
 var ultimo_drops: Array = []         # [id, quantidade] que o ultimo bicho morto soltou alem da carne
 ## cache por especie: material (textura) e pecas (definicao + malha)
 var _especies: Dictionary = {}
+## Cliente da party: nao simula, so mostra o que o host manda. Cada bicho desliza ate alvo_pos.
+var cliente: bool = false
+var alvo_pos := PackedVector3Array()
+var alvo_dir := PackedFloat32Array()
+var andando_cli := PackedFloat32Array()
 
 
 func _init(w) -> void:
@@ -60,6 +65,9 @@ func _ready() -> void:
 	passo.resize(COUNT)
 	vida.resize(COUNT)
 	morto_t.resize(COUNT)
+	alvo_pos.resize(COUNT)
+	alvo_dir.resize(COUNT)
+	andando_cli.resize(COUNT)
 	for i in range(COUNT):
 		tipo[i] = -1
 		var no := Node3D.new()
@@ -95,19 +103,36 @@ func _troca_tipo(i: int, t: int) -> void:
 	tipo[i] = t
 
 
-func update(dt: float, px: float, py: float, pz: float) -> void:
-	var me := Vector3(px, py, pz)
+## alvos: [{"id", "pos"}] dos jogadores no mundo. Bicho nasce perto de um deles e some longe de todos.
+func update(dt: float, alvos: Array) -> void:
+	if cliente:
+		_anima_cliente(dt)
+		return
 	for i in range(COUNT):
 		if vivo[i] == 2:
-			# bicho morto: some e, depois de um tempo, outro nasce perto do jogador
+			# bicho morto: some e, depois de um tempo, outro nasce perto de um jogador
 			morto_t[i] -= dt
 			if morto_t[i] <= 0.0:
-				_nasce(i, me)
+				_nasce(i, _alvo_sorteado(alvos))
 			continue
-		if vivo[i] == 0 or Vector2(pos[i].x - px, pos[i].z - pz).length() > FAR:
-			_nasce(i, me)
+		if vivo[i] == 0 or _longe_de_todos(pos[i], alvos):
+			_nasce(i, _alvo_sorteado(alvos))
 		if vivo[i] == 1:
 			_anda(i, dt)
+
+
+func _alvo_sorteado(alvos: Array) -> Vector3:
+	if alvos.is_empty():
+		return Vector3.ZERO
+	return alvos[randi() % alvos.size()]["pos"]
+
+
+func _longe_de_todos(p: Vector3, alvos: Array) -> bool:
+	for a in alvos:
+		var q: Vector3 = a["pos"]
+		if Vector2(p.x - q.x, p.z - q.z).length() <= FAR:
+			return false
+	return true
 
 
 ## Procura um lugar perto do jogador num bioma que tenha bicho e poe um bicho da especie certa la.
@@ -158,6 +183,18 @@ func acerta(olho: Vector3, direcao: Vector3, dano: float, alcance: float = 3.6) 
 	var i := mira(olho, direcao, alcance)
 	if i < 0:
 		return -1
+	return _golpe(i, dano, olho)
+
+
+## Golpe de um cliente da party, pelo indice do bicho (so o host chama). Mesmo resultado de acerta.
+## Exige o bicho vivo e perto de quem bateu; senao devolve -1.
+func golpe_indice(i: int, dano: float, olho: Vector3) -> int:
+	if i < 0 or i >= COUNT or vivo[i] != 1 or pos[i].distance_to(olho) > 6.0:
+		return -1
+	return _golpe(i, dano, olho)
+
+
+func _golpe(i: int, dano: float, olho: Vector3) -> int:
 	vida[i] -= dano
 	# anda para longe de quem bateu: a direcao de andar e (-sin dir, -cos dir)
 	var fuga := Vector2(pos[i].x - olho.x, pos[i].z - olho.z)
@@ -256,7 +293,11 @@ func _anda(i: int, dt: float) -> void:
 			else:
 				dir[i] += randf_range(1.5, 2.8)
 				espera[i] = 0.4
-	var andando: bool = espera[i] <= 0.0
+	_anima_bicho(i, espera[i] <= 0.0, dt)
+
+
+## Pernas, cabeca, cauda, asas, pulo e posicao do no de um bicho. Igual no host e no cliente.
+func _anima_bicho(i: int, andando: bool, dt: float) -> void:
 	# patas: a diagonal anda junto (pares 0-3 e 1-2; galinha tem so duas); parado, as patas ficam paradas
 	var balanco: float = sin(passo[i]) * 0.6 if andando else 0.0
 	var pe: Array = pernas[i]
@@ -280,6 +321,51 @@ func _anda(i: int, dt: float) -> void:
 	var sobe: float = absf(sin(passo[i])) * salto if andando else 0.0
 	nos[i].position = pos[i] + Vector3(0.0, sobe, 0.0)
 	nos[i].rotation.y = dir[i]
+
+
+## Snapshot para os clientes: 8 numeros por bicho (vivo, tipo, x, y, z, dir, passo, andando).
+func snapshot() -> PackedFloat32Array:
+	var r := PackedFloat32Array()
+	for i in range(COUNT):
+		var anda: float = 1.0 if (vivo[i] == 1 and espera[i] <= 0.0) else 0.0
+		for v in [float(vivo[i]), float(tipo[i]), pos[i].x, pos[i].y, pos[i].z, dir[i], passo[i], anda]:
+			r.append(v)
+	return r
+
+
+## Cliente: guarda o que o host mandou. O bicho desliza ate a posicao nova a cada quadro.
+func aplica(dados: PackedFloat32Array) -> void:
+	if dados.size() < COUNT * 8:
+		return
+	for i in range(COUNT):
+		var k: int = i * 8
+		var v: int = int(dados[k])
+		var t: int = int(dados[k + 1])
+		if v == 1 and t >= 0 and t != tipo[i]:
+			_troca_tipo(i, t)
+		vivo[i] = v
+		nos[i].visible = v == 1
+		alvo_pos[i] = Vector3(dados[k + 2], dados[k + 3], dados[k + 4])
+		alvo_dir[i] = dados[k + 5]
+		andando_cli[i] = dados[k + 7]
+		if v == 1 and pos[i].distance_to(alvo_pos[i]) > 4.0:
+			# bicho novo ou que pulou de lugar: aparece direto, sem deslizar pelo mapa
+			pos[i] = alvo_pos[i]
+			dir[i] = alvo_dir[i]
+			passo[i] = dados[k + 6]
+
+
+func _anima_cliente(dt: float) -> void:
+	var f: float = minf(1.0, dt * 10.0)
+	for i in range(COUNT):
+		if vivo[i] != 1:
+			continue
+		pos[i] = pos[i].lerp(alvo_pos[i], f)
+		dir[i] = lerp_angle(dir[i], alvo_dir[i], f)
+		var andando: bool = andando_cli[i] > 0.5
+		if andando:
+			passo[i] += dt * 6.0
+		_anima_bicho(i, andando, dt)
 
 
 ## Chao certo (com ar em cima) que o bicho pode pisar, de no maximo 3 blocos abaixo a 2 acima do pe.

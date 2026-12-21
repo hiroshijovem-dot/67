@@ -94,6 +94,8 @@ var _estado_t: float = 0.0       # cliente: tempo ate ver se o proprio estado mu
 var _estado_enviado: String = "" # cliente: ultimo estado mandado ao host, em texto, para so mandar quando muda
 var _chuva_do_host: float = 0.0  # cliente: chuva que o host manda (0 a 1); quem entra segue o host
 var _hora_t: float = 0.0         # tempo ate mandar a hora de novo, se for o host (1 vez por segundo)
+var _criat_t: float = 0.0        # host: tempo ate mandar bichos e monstros aos clientes de novo (10 vezes por segundo)
+const GOLPE_MAX := 6.0           # maior dano que um golpe de cliente pode trazer (validacao no host)
 var hud_layer: CanvasLayer
 var toque: Toque
 var _toque_avisado: bool = false
@@ -151,6 +153,11 @@ func _ready() -> void:
 	party.bloco_chegou.connect(_bloco_chegou)
 	party.bloco_pedido.connect(_bloco_pedido)
 	party.posicoes_chegaram.connect(_posicoes_chegaram)
+	party.criaturas_chegaram.connect(_criaturas_chegaram)
+	party.dano_chegou.connect(_dano_chegou)
+	party.recebeu_itens.connect(_recebeu_itens)
+	party.golpe_monstro_pedido.connect(_golpe_remoto_monstro)
+	party.golpe_bicho_pedido.connect(_golpe_remoto_bicho)
 	party.hora_chegou.connect(_hora_chegou)
 	party.saiu.connect(_party_saiu)
 	_set_hud(false)
@@ -381,8 +388,10 @@ func _start_world(entry: Dictionary, remoto: Dictionary = {}) -> void:
 	fish = Fishes.new(world)
 	add_child(fish)
 	bichos = Bichos.new(world)
+	bichos.cliente = not remoto.is_empty()   # no mundo de outro, bichos e monstros vem do host
 	add_child(bichos)
 	monstros = Monstros.new(world)
+	monstros.cliente = not remoto.is_empty()
 	add_child(monstros)
 	pipas = Pipas.new()
 	add_child(pipas)
@@ -1125,12 +1134,13 @@ func _process(delta: float) -> void:
 				_say("Você caiu de um lugar alto!", 1.6)
 	_water_fx(prev_vy)
 	fish.update(dt, player.x, player.y, player.z)
+	# bichos e monstros: no host, simulam e atacam o jogador mais perto; no cliente, so mostram o host
+	var alvos: Array = _alvos_criaturas()
 	if bichos != null:
-		bichos.update(dt, player.x, player.y, player.z)
+		bichos.update(dt, alvos)
 	if monstros != null:
-		var dano: float = monstros.update(dt, player.x, player.y, player.z, Dia.luz(dia_t))
-		if dano > 0.0:
-			_sofre(dano)
+		_aplica_danos(monstros.update(dt, alvos, Dia.luz(dia_t)))
+	_envia_criaturas(dt)
 	if pipas != null:
 		pipas.update(player.x, player.z, dt, Dia.luz(dia_t))
 	_vida_quadro(dt)
@@ -1601,15 +1611,24 @@ func _criatura_na_mira() -> bool:
 
 
 ## Golpe na criatura da mira. Monstro tem prioridade. Bicho que morre solta carne crua.
+## No mundo de outro (party) o golpe vai para o host, que decide e devolve o resultado.
 func _golpe_criatura() -> void:
 	var olho := Vector3(player.x, player.y + Player.EYE, player.z)
 	var dir: Vector3 = -camera.global_transform.basis.z
 	var alc: float = _alcance_mira()
-	if monstros != null and monstros.mira(olho, dir, alc) >= 0:
-		if monstros.acerta(olho, dir, DANO_JOGADOR, alc):
-			sons.toca("golpe", -3.0, randf_range(0.9, 1.1))
-			if steve != null:
-				steve.balancar()
+	var im: int = monstros.mira(olho, dir, alc) if monstros != null else -1
+	if im >= 0:
+		if _remoto():
+			party.envia_golpe_monstro(int(monstros.lista[im]["id"]), DANO_JOGADOR, olho)
+			_toca_golpe()
+		elif monstros.acerta(olho, dir, DANO_JOGADOR, alc):
+			_toca_golpe()
+		return
+	if _remoto():
+		var ib: int = bichos.mira(olho, dir, alc) if bichos != null else -1
+		if ib >= 0:
+			party.envia_golpe_bicho(ib, DANO_JOGADOR, olho)
+			_toca_golpe()
 		return
 	var carne: int = bichos.acerta(olho, dir, DANO_JOGADOR, alc)
 	if carne >= 0:
@@ -1626,6 +1645,105 @@ func _golpe_criatura() -> void:
 			txt += ", +%d %s" % [d[1], Blk.name_of(d[0]).to_lower()]
 		_refresh_hotbar()
 		_say(txt, 2.0)
+
+
+func _toca_golpe() -> void:
+	sons.toca("golpe", -3.0, randf_range(0.9, 1.1))
+	if steve != null:
+		steve.balancar()
+
+
+## Este jogador esta no mundo de outro (party): bichos e monstros vem do host.
+func _remoto() -> bool:
+	return in_world and bool(cur.get("remoto", false))
+
+
+## Jogadores no mundo para bichos e monstros: o host (id 1) e cada cliente pela posicao que ele mandou.
+func _alvos_criaturas() -> Array:
+	var r: Array = [{"id": 1, "pos": Vector3(player.x, player.y, player.z)}]
+	if not party.e_host or not party.mundo_aberto:
+		return r
+	var pos: Dictionary = party.posicoes_atuais()
+	for id in pos:
+		if int(id) != 1:
+			r.append({"id": int(id), "pos": pos[id][0]})
+	return r
+
+
+## Dano dos monstros: o do host sofre aqui; o de cada cliente vai para ele pela party.
+func _aplica_danos(danos: Dictionary) -> void:
+	for id in danos:
+		if int(id) == 1:
+			_sofre(float(danos[id]))
+		else:
+			party.envia_dano(int(id), float(danos[id]))
+
+
+## Host: bichos, monstros e flechas para os clientes, 10 vezes por segundo.
+func _envia_criaturas(dt: float) -> void:
+	if not party.e_host or not party.mundo_aberto or bichos == null or monstros == null:
+		return
+	_criat_t += dt
+	if _criat_t < 0.1:
+		return
+	_criat_t = 0.0
+	party.envia_criaturas(bichos.snapshot(), monstros.snapshot(), monstros.snapshot_flechas())
+
+
+## Cliente: recebe o estado das criaturas do host.
+func _criaturas_chegaram(b: PackedFloat32Array, m: Array, f: PackedFloat32Array) -> void:
+	if not _remoto() or bichos == null or monstros == null:
+		return
+	bichos.aplica(b)
+	monstros.aplica(m)
+	monstros.aplica_flechas(f)
+
+
+## Cliente: um monstro do host bateu em mim.
+func _dano_chegou(valor: float) -> void:
+	if _remoto():
+		_sofre(valor)
+
+
+## Cliente: o host mandou a carne e os itens do bicho que eu matei.
+func _recebeu_itens(carne: int, drops: Array) -> void:
+	if not _remoto():
+		return
+	var txt: String = ""
+	if carne > 0:
+		_add_item(Blk.CARNE, carne)
+		sons.toca("morte", -4.0, randf_range(0.95, 1.05))
+		txt = "+%d %s" % [carne, Blk.name_of(Blk.CARNE).to_lower()]
+	for d in drops:
+		_add_item(d[0], d[1])
+		txt += (", " if txt != "" else "") + "+%d %s" % [d[1], Blk.name_of(d[0]).to_lower()]
+	_refresh_hotbar()
+	_say(txt, 2.0)
+
+
+## Host: um cliente bateu num monstro. Vale se o cliente estiver perto dele.
+func _golpe_remoto_monstro(quem: int, id: int, dano: float, olho: Vector3) -> void:
+	if monstros == null or not _perto_de_quem(quem, olho):
+		return
+	monstros.golpe_remoto(id, clampf(dano, 0.0, GOLPE_MAX), olho)
+
+
+## Host: um cliente bateu num bicho. Se ele morre, a carne e os itens vao para quem matou.
+func _golpe_remoto_bicho(quem: int, indice: int, dano: float, olho: Vector3) -> void:
+	if bichos == null or not _perto_de_quem(quem, olho):
+		return
+	var carne: int = bichos.golpe_indice(indice, clampf(dano, 0.0, GOLPE_MAX), olho)
+	if carne > 0:
+		party.envia_recebe(quem, carne, bichos.ultimo_drops)
+
+
+## Host: o golpe do cliente so vale se a posicao que ele mandou por ultimo estiver perto do olho dele.
+func _perto_de_quem(quem: int, olho: Vector3) -> bool:
+	var pos: Dictionary = party.posicoes_atuais()
+	if not pos.has(quem):
+		return false
+	var p: Vector3 = pos[quem][0]
+	return p.distance_to(olho) <= 8.0
 
 
 ## Quebra em andamento: segurando o botao no mesmo bloco, a rachadura avanca ate o bloco cair.
