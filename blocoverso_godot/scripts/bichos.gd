@@ -42,6 +42,7 @@ var espera := PackedFloat32Array()
 var passo := PackedFloat32Array()
 var vida := PackedFloat32Array()     # vida de cada bicho (tira com os golpes do jogador)
 var morto_t := PackedFloat32Array()  # segundos que faltam para nascer outro, quando o bicho morreu
+var ultimo_drops: Array = []         # [id, quantidade] que o ultimo bicho morto soltou alem da carne
 ## cache por especie: material (textura) e pecas (definicao + malha)
 var _especies: Dictionary = {}
 
@@ -168,7 +169,28 @@ func acerta(olho: Vector3, direcao: Vector3, dano: float, alcance: float = 3.6) 
 	vivo[i] = 2
 	morto_t[i] = MORTO_ESPERA
 	nos[i].visible = false
+	ultimo_drops = []
+	for d in _drops_de(tipo[i]):
+		var n: int = randi_range(d[1], d[2])
+		if n > 0:
+			ultimo_drops.append([d[0], n])
 	return randi_range(CARNE_MIN, CARNE_MAX)
+
+
+## Itens que cada especie solta alem da carne: [id, minimo, maximo]. Porco so solta carne.
+func _drops_de(t: int) -> Array:
+	match t:
+		OVELHA:
+			return [[Blk.LA, 1, 3]]
+		VACA:
+			return [[Blk.COURO, 1, 2]]
+		COELHO:
+			return [[Blk.PELE, 1, 1]]
+		CAMELO:
+			return [[Blk.PELO_CAMELO, 1, 3]]
+		GALINHA:
+			return [[Blk.PENA, 1, 2], [Blk.OVO, 0, 1]]
+	return []
 
 
 ## Que especie pode nascer em cada bioma. -1: bioma sem bicho.

@@ -39,6 +39,13 @@ const EMERALD_ORE := 33
 ## itens (nao ocupam bloco): comida. Ids a partir de 40 para nunca colidir com os blocos.
 const CARNE := 40
 const MACA := 41
+# drops de animais (tiles 40 a 45 do atlas)
+const LA := 42
+const COURO := 43
+const PENA := 44
+const OVO := 45
+const PELE := 46
+const PELO_CAMELO := 47
 
 
 static func name_of(id: int) -> String:
@@ -76,6 +83,12 @@ static func name_of(id: int) -> String:
 		EMERALD_ORE: return "Minério de esmeralda"
 		CARNE: return "Carne crua"
 		MACA: return "Maçã"
+		LA: return "Lã"
+		COURO: return "Couro"
+		PENA: return "Pena"
+		OVO: return "Ovo"
+		PELE: return "Pele"
+		PELO_CAMELO: return "Pelo de camelo"
 	return "?"
 
 
@@ -115,6 +128,12 @@ static func tiles_of(id: int) -> Array:
 		EMERALD_ORE: return [34, 34, 34]
 		CARNE: return [35, 35, 35]
 		MACA: return [36, 36, 36]
+		LA: return [40, 40, 40]
+		COURO: return [41, 41, 41]
+		PENA: return [42, 42, 42]
+		OVO: return [43, 43, 43]
+		PELE: return [44, 44, 44]
+		PELO_CAMELO: return [45, 45, 45]
 	return [0, 0, 0]
 
 
@@ -144,4 +163,6 @@ static func comida_de(id: int) -> float:
 		return 3.0
 	if id == MACA:
 		return 2.0
+	if id == OVO:
+		return 1.0
 	return 0.0

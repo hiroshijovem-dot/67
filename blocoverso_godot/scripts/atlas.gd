@@ -7,7 +7,7 @@ extends RefCounted
 
 const TILE := 16
 const COLS := 8
-const ROWS := 5
+const ROWS := 6
 
 static var _img: Image = null
 static var _tex: ImageTexture = null
@@ -65,7 +65,7 @@ static func _imul(a: int, b: int) -> int:
 static func _build() -> void:
 	_img = Image.create(TILE * COLS, TILE * ROWS, false, Image.FORMAT_RGBA8)
 	_img.fill(Color(0, 0, 0, 0))
-	for t in [0, 2, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 14, 16, 17, 18, 13, 19, 20, 21, 22, 23, 25, 26, 27, 28, 29, 30, 24, 31, 32, 33, 34, 35, 36]:
+	for t in [0, 2, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 14, 16, 17, 18, 13, 19, 20, 21, 22, 23, 25, 26, 27, 28, 29, 30, 24, 31, 32, 33, 34, 35, 36, 40, 41, 42, 43, 44, 45]:
 		_paint(t)
 	_tex = ImageTexture.create_from_image(_img)
 
@@ -293,6 +293,18 @@ static func _pixel(t: int, x: int, y: int, r: Mulb) -> Array:
 			return _grade(CARNE_GRADE, CARNE_PAL, x, y)
 		36:
 			return _grade(MACA_GRADE, MACA_PAL, x, y)
+		40:
+			return _la(x, y, r)
+		41:
+			return _couro(x, y, r)
+		42:
+			return _pena(x, y, r)
+		43:
+			return _ovo(x, y, r)
+		44:
+			return _pele(x, y, r)
+		45:
+			return _pelo_camelo(x, y, r)
 	return [0.0, 0.0, 0.0, 0.0]
 
 
@@ -303,6 +315,101 @@ static func _grade(g: Array, pal: Dictionary, x: int, y: int) -> Array:
 		return [0.0, 0.0, 0.0, 0.0]
 	var c: Array = pal[ch]
 	return [float(c[0]), float(c[1]), float(c[2]), 255.0]
+
+
+## Itens de animais (tiles 40 a 45): formas procedurais em 16x16; fora da forma o pixel e transparente.
+static func _forma(c: Array, dentro: bool) -> Array:
+	if not dentro:
+		return [0.0, 0.0, 0.0, 0.0]
+	return [clampf(c[0], 0.0, 255.0), clampf(c[1], 0.0, 255.0), clampf(c[2], 0.0, 255.0), 255.0]
+
+
+## Distancia "superelipse" do centro: 1.0 na borda; quadrado arredondado quando o expoente e 4.
+static func _superelipse(x: int, y: int, rx: float, ry: float) -> float:
+	var dx: float = absf(x - 7.5) / rx
+	var dy: float = absf(y - 7.5) / ry
+	return pow(dx, 4.0) + pow(dy, 4.0)
+
+
+## La: bola de tufos claros, mais sombra embaixo e borda que sai um pouco do circulo.
+static func _la(x: int, y: int, r: Mulb) -> Array:
+	var dx: float = (x - 7.5) / 7.0
+	var dy: float = (y - 7.5) / 7.0
+	var d: float = dx * dx + dy * dy
+	var borda: float = 1.0 + (JsNoise.hash2(x, y + 40) - 0.5) * 0.4
+	var c: Array = _jit([238, 234, 224], r, 12)
+	var sombra: float = 1.0 - 0.14 * clampf((y - 5.0) / 10.0, 0.0, 1.0)
+	if d > 0.55:
+		sombra *= 0.84
+	return _forma(_sh(c, sombra), d < borda)
+
+
+## Couro: retangulo de pele curtida, contorno escuro e pontos de costura.
+static func _couro(x: int, y: int, r: Mulb) -> Array:
+	var e: float = _superelipse(x, y, 7.2, 7.0)
+	var c: Array = _jit([140, 90, 52], r, 14)
+	if e > 1.0:
+		return _forma(c, false)
+	if e > 0.62:
+		return _forma(_sh(c, 0.6), true)
+	if e > 0.5 and (x + y) % 2 == 0:
+		return _forma([218, 184, 124], true)
+	return _forma(_sh(c, 1.0 + 0.08 * (JsNoise.hash2(x / 2, y / 2) - 0.5)), true)
+
+
+## Pena: vexilo branco-azulado em diagonal, com haste escura no meio e fios em listras.
+static func _pena(x: int, y: int, r: Mulb) -> Array:
+	var t: float = (float(x - y) + 10.0) / 20.0
+	if t < 0.0 or t > 1.0:
+		return _forma([0.0, 0.0, 0.0], false)
+	var lateral: float = absf(float(x + y) - 16.0) / sqrt(2.0)
+	if lateral < 0.65:
+		return _forma([120, 104, 92], true)
+	var largura: float = 5.2 * sin(PI * t)
+	if lateral > largura:
+		return _forma([0.0, 0.0, 0.0], false)
+	var listra: float = 0.9 if int(lateral * 2.0) % 3 == 0 else 1.0
+	return _forma(_sh(_jit([236, 236, 244], r, 8), listra * (0.86 + 0.14 * t)), true)
+
+
+## Ovo: oval creme com pintinhas marrons e sombra no lado de baixo.
+static func _ovo(x: int, y: int, r: Mulb) -> Array:
+	var dx: float = (x - 7.5) / 5.8
+	var dy: float = (y - 8.0) / 6.8
+	var d: float = dx * dx + dy * dy
+	var c: Array = _jit([242, 232, 206], r, 8)
+	if JsNoise.hash2(x * 3, y * 3 + 7) > 0.9:
+		c = [186.0, 140.0, 104.0, 255.0]
+	var sombra: float = 1.08 - 0.3 * clampf(float(y) / 16.0, 0.0, 1.0)
+	if d > 0.7:
+		sombra *= 0.84
+	return _forma(_sh(c, sombra), d <= 1.0)
+
+
+## Pele de coelho: placa arredondada de pelo cinza-marrom, com manchas claras e escuras.
+static func _pele(x: int, y: int, r: Mulb) -> Array:
+	var e: float = _superelipse(x, y, 7.4, 6.4)
+	var c: Array = _jit([176, 154, 128], r, 16)
+	if e > 1.0:
+		return _forma(c, false)
+	if e > 0.7:
+		return _forma(_sh(c, 0.6), true)
+	var m: float = JsNoise.hash2(x / 3, y / 3)
+	if m > 0.7:
+		return _forma(_sh(c, 1.22), true)
+	if m < 0.2:
+		return _forma(_sh(c, 0.8), true)
+	return _forma(c, true)
+
+
+## Pelo de camelo: tufo arredondado de pelo bege, com fios verticais e borda irregular.
+static func _pelo_camelo(x: int, y: int, r: Mulb) -> Array:
+	var e: float = _superelipse(x, y, 7.6, 7.6)
+	var borda: float = 1.0 + (JsNoise.hash2(x + 9, y) - 0.5) * 0.3
+	var c: Array = _jit([196, 160, 104], r, 14)
+	if e > borda:
+		return _forma(c, false)
+	return _forma(_sh(c, 0.8 + 0.32 * JsNoise.hash2(x, y / 4)), true)
 
 
 const CARNE_PAL := {"X": [120, 30, 40], "R": [196, 56, 66], "P": [236, 130, 128], "F": [244, 214, 190], "r": [150, 36, 48]}

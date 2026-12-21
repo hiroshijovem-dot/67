@@ -743,6 +743,11 @@ func _layout_vida_fome() -> void:
 
 
 func _refresh_hotbar() -> void:
+	# sobrevivencia: quando o item acaba, o slot fica livre e some; o proximo item novo entra nele
+	if sobrevivencia:
+		for i in range(10):
+			if hot[i] != Blk.AIR and int(inv.get(hot[i], 0)) < 1:
+				hot[i] = Blk.AIR
 	_pinta_barra(hot_slots)
 
 
@@ -758,10 +763,12 @@ func _pinta_barra(slots: Array) -> void:
 			p.add_theme_stylebox_override("panel", _slot_style(Color(1, 1, 1, 0.3), Color(1, 1, 1), 3))
 		else:
 			p.add_theme_stylebox_override("panel", _slot_style(Color(1, 1, 1, 0.12), Color(0.333, 0.333, 0.333), 3))
+		# item que acabou (no criativo o slot guarda o item): some, sem icone e sem numero
+		var tem: bool = id != Blk.AIR and n > 0
 		var icon: TextureRect = sl["icon"]
-		icon.texture = Atlas.icon(id) if id != Blk.AIR else null
-		icon.modulate = Color(1, 1, 1, 1.0 if n > 0 else 0.35)
-		(sl["count"] as Label).text = str(n) if id != Blk.AIR else ""
+		icon.texture = Atlas.icon(id) if tem else null
+		icon.modulate = Color(1, 1, 1, 1.0)
+		(sl["count"] as Label).text = str(n) if tem else ""
 
 
 func _say(text: String, secs: float) -> void:
@@ -1423,8 +1430,13 @@ func _golpe_criatura() -> void:
 		steve.balancar()
 	if carne > 0:
 		_add_item(Blk.CARNE, carne)
+		var txt: String = "+%d %s" % [carne, Blk.name_of(Blk.CARNE).to_lower()]
+		# o que a especie solta alem da carne (la, couro, pena...)
+		for d in bichos.ultimo_drops:
+			_add_item(d[0], d[1])
+			txt += ", +%d %s" % [d[1], Blk.name_of(d[0]).to_lower()]
 		_refresh_hotbar()
-		_say("+%d %s" % [carne, Blk.name_of(Blk.CARNE).to_lower()], 1.2)
+		_say(txt, 2.0)
 
 
 ## Quebra em andamento: segurando o botao no mesmo bloco, a rachadura avanca ate o bloco cair.
