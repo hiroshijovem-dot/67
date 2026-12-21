@@ -69,6 +69,8 @@ var under_rect: ColorRect
 var under: bool = false
 var was_in_water: bool = false
 var sea_sound: SeaSound
+var sons: Sons                   # efeitos sonoros (quebrar, colocar, comer, apanhar, passos)
+var passo_t: float = 0.0         # segundos ate o proximo passo
 var fish: Fishes
 var bichos: Bichos = null
 var monstros: Monstros = null   # zumbis, esqueletos e aranhas da noite
@@ -119,6 +121,8 @@ func _ready() -> void:
 	_setup_clima()
 	sea_sound = SeaSound.new()
 	add_child(sea_sound)
+	sons = Sons.new()
+	add_child(sons)
 	var ml := CanvasLayer.new()
 	ml.layer = 10
 	add_child(ml)
@@ -838,8 +842,7 @@ func _refresh_inv_grid() -> void:
 		p.mouse_exited.connect(func() -> void: p.add_theme_stylebox_override("panel", _slot_style(base_bg, base_border, 2)))
 		p.gui_input.connect(func(ev: InputEvent) -> void:
 			if ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
-				hot[selected] = id
-				_refresh_hotbar()
+				_coloca_na_barra(id)
 				_refresh_inv_grid())
 		inv_grid.add_child(p)
 	# completa com casas vazias ate 3 linhas (ou mais, se tiver muitos itens), como na referencia
@@ -985,6 +988,7 @@ func _process(delta: float) -> void:
 		pipas.update(player.x, player.z, dt, Dia.luz(dia_t))
 	_vida_quadro(dt)
 	_fome_quadro(dt)
+	_passos(dt)
 	world.update(player.x, player.z, Ajustes.rd(), 2, 2)
 	var olho := Vector3(player.x, player.y + Player.EYE, player.z)
 	camera.rotation = Vector3(player.pitch, player.yaw, player.roll)
@@ -1107,6 +1111,17 @@ func _unhandled_input(event: InputEvent) -> void:
 			_select(k - KEY_1)
 		elif k == KEY_0:
 			_select(9)
+
+
+## Clicar num item do inventario poe ele no slot selecionado. Se ele ja estava em outro slot, os dois trocam
+## de lugar: o mesmo item nunca aparece em dois slots (o contador e um so).
+func _coloca_na_barra(id: int) -> void:
+	var antes: int = hot[selected]
+	for j in range(10):
+		if j != selected and hot[j] == id:
+			hot[j] = antes
+	hot[selected] = id
+	_refresh_hotbar()
 
 
 func _select(i: int) -> void:
@@ -1353,7 +1368,23 @@ func _acoes_mouse(dt: float) -> void:
 
 
 ## Dano no jogador: tira coracoes; com a vida no zero, volta para a superficie com a vida cheia.
+## Passos: um som a cada meio segundo andando no chao (mais rapido quando corre). Parado ou voando, fica quieto.
+func _passos(dt: float) -> void:
+	if player == null or player.fly or player.in_water or not player.on_ground:
+		passo_t = 0.0
+		return
+	var veloc: float = Vector2(player.vx, player.vz).length()
+	if veloc < 0.8:
+		passo_t = 0.0
+		return
+	passo_t -= dt
+	if passo_t <= 0.0:
+		passo_t = 0.46 if veloc < 5.5 else 0.32
+		sons.toca("passo", -10.0, randf_range(0.9, 1.15))
+
+
 func _sofre(d: float) -> void:
+	sons.toca("dano", -2.0)
 	vida = maxf(0.0, vida - d)
 	sem_dano_t = 0.0
 	regen_t = 0.0
@@ -1422,13 +1453,18 @@ func _golpe_criatura() -> void:
 	var dir: Vector3 = -camera.global_transform.basis.z
 	var alc: float = _alcance_mira()
 	if monstros != null and monstros.mira(olho, dir, alc) >= 0:
-		if monstros.acerta(olho, dir, DANO_JOGADOR, alc) and steve != null:
-			steve.balancar()
+		if monstros.acerta(olho, dir, DANO_JOGADOR, alc):
+			sons.toca("golpe", -3.0, randf_range(0.9, 1.1))
+			if steve != null:
+				steve.balancar()
 		return
 	var carne: int = bichos.acerta(olho, dir, DANO_JOGADOR, alc)
+	if carne >= 0:
+		sons.toca("golpe", -3.0, randf_range(0.9, 1.1))
 	if carne >= 0 and steve != null:
 		steve.balancar()
 	if carne > 0:
+		sons.toca("morte", -4.0, randf_range(0.95, 1.05))
 		_add_item(Blk.CARNE, carne)
 		var txt: String = "+%d %s" % [carne, Blk.name_of(Blk.CARNE).to_lower()]
 		# o que a especie solta alem da carne (la, couro, pena...)
@@ -1491,10 +1527,16 @@ func _quebra_bloco() -> void:
 	var x: int = int(target["x"])
 	var y: int = int(target["y"])
 	var z: int = int(target["z"])
+	# so quebra e so da item se o bloco ainda esta la: alvo antigo ou chunk fora do mundo nao rende nada
+	if id == Blk.AIR or world.get_block(x, y, z) != id:
+		return
 	if steve != null:
 		steve.balancar()
 	# buraco vazio: debaixo do mar, a agua de cima ou dos lados escorre para dentro (World._flow_tick)
 	world.set_block(x, y, z, Blk.AIR)
+	if world.get_block(x, y, z) != Blk.AIR:
+		return
+	sons.toca(Sons.quebra_de(id), -3.0, randf_range(0.92, 1.08))
 	_add_item(id, 1)
 	# folha as vezes solta uma maca
 	if id == Blk.LEAVES and randf() < 0.05:
@@ -1607,10 +1649,14 @@ func _place() -> void:
 	if int(inv.get(id, 0)) < 1:
 		_say("Sem " + Blk.name_of(id) + " no inventário", 1.8)
 		return
-	inv[id] = int(inv[id]) - 1
 	if steve != null:
 		steve.balancar()
 	world.set_block(x, y, z, id)
+	# so gasta o item se o bloco entrou de fato (set_block ignora chunk nao carregado)
+	if world.get_block(x, y, z) != id:
+		return
+	inv[id] = int(inv[id]) - 1
+	sons.toca("toc", -5.0, randf_range(0.95, 1.05))
 	_fx_coloca(x, y, z, id)
 	_refresh_hotbar()
 
@@ -1625,6 +1671,7 @@ func _come(id: int) -> void:
 		return
 	inv[id] = int(inv[id]) - 1
 	fome = minf(FOME_MAX, fome + Blk.comida_de(id))
+	sons.toca("mordida", -3.0, randf_range(0.9, 1.1))
 	_say("Comeu " + Blk.name_of(id).to_lower(), 1.6)
 	_refresh_hotbar()
 

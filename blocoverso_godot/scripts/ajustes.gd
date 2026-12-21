@@ -7,7 +7,7 @@ const ARQ := "user://ajustes.json"
 const NOMES := ["Baixa", "Média", "Alta"]
 const SOM_NOMES := ["Alto", "Médio", "Baixo", "Mudo"]
 ## volume do barramento principal (dB) para cada nivel de som
-const SOM_DB := [0.0, -8.0, -16.0, -80.0]
+const SOM_DB := [0.0, -6.0, -12.0, -80.0]
 ## padrao: Baixo (o som do mar estava alto demais)
 const SOM_PADRAO := 2
 

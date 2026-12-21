@@ -17,7 +17,7 @@ func _ready() -> void:
 	wash = AudioStreamPlayer.new()
 	wash.stream = _wash_stream()
 	wash.bus = BUS
-	wash.volume_db = -12.0
+	wash.volume_db = -8.0
 	add_child(wash)
 	wash.play()
 	splash = AudioStreamPlayer.new()
@@ -38,7 +38,7 @@ func _make_bus() -> void:
 
 func set_under(under: bool) -> void:
 	lp.cutoff_hz = 700.0 if under else 20000.0
-	wash.volume_db = -6.0 if under else -12.0
+	wash.volume_db = -4.0 if under else -8.0
 
 
 func play_splash(strength: float) -> void:
