@@ -76,9 +76,8 @@ func update(dt: float, px: float, py: float, pz: float, luz: float) -> float:
 	return dano
 
 
-## Tenta o golpe do jogador: o monstro mais perto que esta na frente do olhar, a ate alcance blocos.
-## Devolve true se acertou (para o jogador nao quebrar bloco no mesmo clique).
-func acerta(olho: Vector3, dir: Vector3, dano: float, alcance: float = 3.6) -> bool:
+## Indice do monstro vivo mais perto na frente do olhar, a ate alcance blocos; -1 se nenhum. Nao causa dano.
+func mira(olho: Vector3, dir: Vector3, alcance: float = 3.6) -> int:
 	var melhor := -1
 	var md := alcance
 	for i in range(lista.size()):
@@ -91,6 +90,13 @@ func acerta(olho: Vector3, dir: Vector3, dano: float, alcance: float = 3.6) -> b
 		if d > 0.01 and d < md and v.normalized().dot(dir) > 0.93:
 			md = d
 			melhor = i
+	return melhor
+
+
+## Tenta o golpe do jogador: o monstro mais perto que esta na frente do olhar, a ate alcance blocos.
+## Devolve true se acertou (para o jogador nao quebrar bloco no mesmo clique).
+func acerta(olho: Vector3, dir: Vector3, dano: float, alcance: float = 3.6) -> bool:
+	var melhor := mira(olho, dir, alcance)
 	if melhor < 0:
 		return false
 	var m: Dictionary = lista[melhor]

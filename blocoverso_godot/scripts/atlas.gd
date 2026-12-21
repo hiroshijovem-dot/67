@@ -12,6 +12,7 @@ const ROWS := 5
 static var _img: Image = null
 static var _tex: ImageTexture = null
 static var _icons: Dictionary = {}
+static var _medias: Dictionary = {}
 
 
 ## Gerador mulberry32 igual ao do site (inteiros de 32 bits emulados em 64).
@@ -289,6 +290,33 @@ static func _pixel(t: int, x: int, y: int, r: Mulb) -> Array:
 			var g31: Array = _jit([205, 205, 205], r, 22)
 			return [g31[0], g31[1], g31[2], 255.0]
 	return [0.0, 0.0, 0.0, 0.0]
+
+
+## Cor media da face de cima do bloco: usada nas particulas de quebra e no efeito de colocar.
+static func cor_medio(id: int) -> Color:
+	if _medias.has(id):
+		return _medias[id]
+	get_texture()
+	var t: int = Blk.tiles_of(id)[0]
+	var reg: Image = _img.get_region(Rect2i((t % COLS) * TILE, (t / COLS) * TILE, TILE, TILE))
+	var r := 0.0
+	var g := 0.0
+	var b := 0.0
+	var n := 0
+	for y in range(TILE):
+		for x in range(TILE):
+			var c: Color = reg.get_pixel(x, y)
+			if c.a < 0.5:
+				continue
+			r += c.r
+			g += c.g
+			b += c.b
+			n += 1
+	var cor := Color(0.5, 0.5, 0.5)
+	if n > 0:
+		cor = Color(r / n, g / n, b / n)
+	_medias[id] = cor
+	return cor
 
 
 ## Icone isometrico de um bloco (40x40): mesma composicao do iconFor() do site.

@@ -38,6 +38,13 @@ const VIDA_MAX := 10.0          # 10 de vida = 10 coracoes (1 por coracao)
 const DANO_JOGADOR := 4.0       # dano de cada golpe do jogador num monstro
 var cool: float = 0.0
 var mouse_l: bool = false
+var mina_t: float = 0.0                          # segundos segurando o botao no mesmo bloco
+var mina_key: Vector3i = Vector3i(-99999, 0, 0)  # bloco que esta sendo quebrado agora
+var crack_no: MeshInstance3D = null              # rachadura desenhada sobre esse bloco
+var crack_mat: StandardMaterial3D = null
+var crack_tex: Array = []                        # os 10 estagios da rachadura
+var crack_stage: int = -1
+const RACHA_ESTAGIOS := 10
 var mouse_r: bool = false
 var last_space_ms: int = -1000
 var save_t: float = 0.0
@@ -269,6 +276,7 @@ func _leave_world() -> void:
 	in_world = false
 	paused = false
 	hl.visible = false
+	_solta_mina()
 	under = false
 	under_rect.visible = false
 	_para_clima()
@@ -736,6 +744,7 @@ func _setup_fx() -> void:
 	dor_rect.color = Color(0.85, 0.0, 0.0, 0.0)
 	dor_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	cl.add_child(dor_rect)
+	_setup_rachadura()
 
 
 func _water_fx(prev_vy: float) -> void:
@@ -899,10 +908,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 			return
 		if mb.button_index == MOUSE_BUTTON_LEFT:
+			# o golpe e a quebra acontecem em _acoes_mouse, quadro a quadro enquanto o botao estiver preso
 			mouse_l = mb.pressed
-			if mb.pressed and cool <= 0.0:
-				_break()
-				cool = ACAO_ATRASO
+			if not mb.pressed:
+				_solta_mina()
 		elif mb.button_index == MOUSE_BUTTON_RIGHT:
 			mouse_r = mb.pressed
 			if mb.pressed and cool <= 0.0:
@@ -1163,17 +1172,23 @@ func _add_item(id: int, n: int) -> void:
 	inv[id] = mini(999, int(inv.get(id, 0)) + n)
 
 
-## Quebrar e colocar com intervalo: uma acao, depois espera ACAO_ATRASO antes da proxima.
+## Segurando o botao esquerdo: um bicho ou monstro na frente leva golpes com intervalo (e o bloco de tras
+## nao quebra); sem criatura, o bloco da mira vai rachando ate quebrar. O botao direito coloca com intervalo.
 func _acoes_mouse(dt: float) -> void:
 	cool = maxf(0.0, cool - dt)
-	if cool > 0.0:
-		return
 	if mouse_l:
-		_break()
-		cool = ACAO_ATRASO
-	elif mouse_r:
-		_place()
-		cool = ACAO_ATRASO
+		if _criatura_na_mira():
+			_solta_mina()
+			if cool <= 0.0:
+				_golpe_criatura()
+				cool = ACAO_ATRASO
+		else:
+			_mina(dt)
+	else:
+		_solta_mina()
+		if mouse_r and cool <= 0.0:
+			_place()
+			cool = ACAO_ATRASO
 
 
 ## Dano no jogador: tira coracoes; com a vida no zero, volta para a superficie com a vida cheia.
@@ -1205,31 +1220,172 @@ func _vida_quadro(dt: float) -> void:
 	coracoes.set_vida(vida)
 
 
-## Golpe do jogador: primeiro tenta um monstro na frente do olhar; so quebra bloco se nao acertou nenhum.
-func _break() -> void:
+## Alcance da mira: para no bloco mirado, assim nao acerta monstro que esta atras de parede.
+func _alcance_mira() -> float:
+	var olho := Vector3(player.x, player.y + Player.EYE, player.z)
+	var alc: float = 3.6
+	if not target.is_empty():
+		alc = minf(alc, (Vector3(target["x"] + 0.5, target["y"] + 0.5, target["z"] + 0.5) - olho).length())
+	return alc
+
+
+func _criatura_na_mira() -> bool:
+	if monstros == null:
+		return false
 	var olho := Vector3(player.x, player.y + Player.EYE, player.z)
 	var dir: Vector3 = -camera.global_transform.basis.z
-	if monstros != null:
-		# o alcance para no bloco mirado: nao acerta monstro que esta atras de parede
-		var alc: float = 3.6
-		if not target.is_empty():
-			alc = minf(alc, (Vector3(target["x"] + 0.5, target["y"] + 0.5, target["z"] + 0.5) - olho).length())
-		if monstros.acerta(olho, dir, DANO_JOGADOR, alc):
-			if steve != null:
-				steve.balancar()
-			return
-	if target.is_empty():
+	return monstros.mira(olho, dir, _alcance_mira()) >= 0
+
+
+func _golpe_criatura() -> void:
+	var olho := Vector3(player.x, player.y + Player.EYE, player.z)
+	var dir: Vector3 = -camera.global_transform.basis.z
+	if monstros.acerta(olho, dir, DANO_JOGADOR, _alcance_mira()) and steve != null:
+		steve.balancar()
+
+
+## Quebra em andamento: segurando o botao no mesmo bloco, a rachadura avanca ate o bloco cair.
+func _mina(dt: float) -> void:
+	if target.is_empty() or int(target["y"]) <= 0:
+		_solta_mina()
 		return
-	var y: int = target["y"]
-	if y <= 0:
-		return
-	var id: int = target["id"]
+	var chave := Vector3i(int(target["x"]), int(target["y"]), int(target["z"]))
+	if chave != mina_key:
+		mina_key = chave
+		mina_t = 0.0
+	mina_t += dt
+	var dur: float = _dureza(int(target["id"]))
+	_mostra_rachadura(chave, mina_t / dur)
+	if mina_t >= dur:
+		_quebra_bloco()
+		_solta_mina()
+
+
+func _solta_mina() -> void:
+	mina_t = 0.0
+	mina_key = Vector3i(-99999, 0, 0)
+	crack_no.visible = false
+	crack_stage = -1
+
+
+func _mostra_rachadura(chave: Vector3i, frac: float) -> void:
+	crack_no.position = Vector3(chave.x + 0.5, chave.y + 0.5, chave.z + 0.5)
+	crack_no.visible = true
+	var st: int = clampi(int(frac * RACHA_ESTAGIOS), 0, RACHA_ESTAGIOS - 1)
+	if st != crack_stage:
+		crack_stage = st
+		crack_mat.albedo_texture = crack_tex[st]
+
+
+## Segundos segurando o botao para quebrar cada tipo de bloco.
+func _dureza(id: int) -> float:
+	if id == Blk.LEAVES or id == Blk.PINE or id == Blk.GLASS or id == Blk.LAMP or id == Blk.ALGA:
+		return 0.15
+	if id == Blk.SAND or id == Blk.SANDW or id == Blk.DIRT or id == Blk.GRASS or id == Blk.SNOW or id == Blk.GRAVEL or id == Blk.MOONDUST:
+		return 0.25
+	if id == Blk.OBSIDIAN or id == Blk.MOONROCK:
+		return 1.2
+	if id == Blk.STONE or id == Blk.COAL_ORE or id == Blk.IRON_ORE or id == Blk.GOLD_ORE or id == Blk.DIAMOND_ORE or id == Blk.EMERALD_ORE:
+		return 0.6
+	return 0.4
+
+
+## Bloco quebrado: some, vai para o inventario e solta pedacinhos da cor dele.
+func _quebra_bloco() -> void:
+	var id: int = int(target["id"])
+	var x: int = int(target["x"])
+	var y: int = int(target["y"])
+	var z: int = int(target["z"])
 	if steve != null:
 		steve.balancar()
 	# buraco vazio: debaixo do mar, a agua de cima ou dos lados escorre para dentro (World._flow_tick)
-	world.set_block(target["x"], y, target["z"], Blk.AIR)
+	world.set_block(x, y, z, Blk.AIR)
 	_add_item(id, 1)
 	_refresh_hotbar()
+	_fx_quebra(Vector3(x + 0.5, y + 0.5, z + 0.5), id)
+
+
+## Rachadura sobre o bloco em quebra: 10 estagios. Cada estagio repete as rachaduras do anterior e acrescenta uma.
+func _setup_rachadura() -> void:
+	crack_tex = []
+	for s in range(RACHA_ESTAGIOS):
+		var img := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+		img.fill(Color(0, 0, 0, 0))
+		var r := RandomNumberGenerator.new()
+		r.seed = 4321
+		for linha in range(2 + s):
+			var x: float = float(r.randi_range(0, 15))
+			var y: float = float(r.randi_range(0, 15))
+			var a: float = r.randf() * TAU
+			for passo in range(4 + r.randi_range(0, 4)):
+				var px: int = int(x)
+				var py: int = int(y)
+				if px >= 0 and px < 16 and py >= 0 and py < 16:
+					img.set_pixel(px, py, Color(0.08, 0.06, 0.05, 0.9))
+				a += r.randf_range(-0.8, 0.8)
+				x += cos(a)
+				y += sin(a)
+		crack_tex.append(ImageTexture.create_from_image(img))
+	var bm := BoxMesh.new()
+	bm.size = Vector3(1.01, 1.01, 1.01)
+	crack_mat = StandardMaterial3D.new()
+	crack_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	crack_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	crack_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	crack_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	crack_mat.albedo_texture = crack_tex[0]
+	crack_no = MeshInstance3D.new()
+	crack_no.mesh = bm
+	crack_no.material_override = crack_mat
+	crack_no.visible = false
+	add_child(crack_no)
+
+
+## Pedacinhos da cor do bloco que se espalham quando ele quebra.
+func _fx_quebra(pos: Vector3, id: int) -> void:
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.14, 0.14, 0.14)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Atlas.cor_medio(id)
+	bm.material = mat
+	var p := CPUParticles3D.new()
+	p.mesh = bm
+	p.amount = 16
+	p.one_shot = true
+	p.explosiveness = 1.0
+	p.lifetime = 0.6
+	p.direction = Vector3.UP
+	p.spread = 180.0
+	p.initial_velocity_min = 1.5
+	p.initial_velocity_max = 3.0
+	p.gravity = Vector3(0.0, -9.8, 0.0)
+	p.position = pos
+	add_child(p)
+	p.emitting = true
+	get_tree().create_timer(1.0).timeout.connect(p.queue_free)
+
+
+## Bloco colocado: um cubo da cor dele, um pouco maior, encolhe e some: o bloco "encaixa" com um pulinho.
+func _fx_coloca(x: int, y: int, z: int, id: int) -> void:
+	var cor: Color = Atlas.cor_medio(id)
+	var m := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3.ONE
+	m.mesh = bm
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(cor.r, cor.g, cor.b, 0.7)
+	m.material_override = mat
+	m.position = Vector3(x + 0.5, y + 0.5, z + 0.5)
+	m.scale = Vector3.ONE * 1.22
+	add_child(m)
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(m, "scale", Vector3.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(mat, "albedo_color:a", 0.0, 0.18)
+	tw.chain().tween_callback(m.queue_free)
 
 
 func _place() -> void:
@@ -1252,6 +1408,7 @@ func _place() -> void:
 	if steve != null:
 		steve.balancar()
 	world.set_block(x, y, z, id)
+	_fx_coloca(x, y, z, id)
 	_refresh_hotbar()
 
 
