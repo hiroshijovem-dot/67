@@ -147,6 +147,13 @@ func criar(ip: String, porta: int = PORTA) -> bool:
 ## Roda em outra thread para a tela nao travar enquanto procura o roteador.
 func criar_auto(porta: int = PORTA) -> void:
 	sair()
+	# Com o Tailscale ligado, o endereco dele funciona de qualquer rede: nao precisa do roteador
+	var ts: String = _ip_tailscale()
+	if ts != "":
+		if criar(ts, porta):
+			estado.emit("Party aberta pela rede do Tailscale (%s). Mande o código para seus amigos." % ts)
+		lista_mudou.emit()
+		return
 	ocupado = true
 	estado.emit("Procurando o roteador (UPnP)...")
 	lista_mudou.emit()
@@ -187,6 +194,22 @@ func _upnp_pronto(r: Dictionary, porta: int) -> void:
 		estado.emit("Sem acesso de fora (%s). A Party vai aceitar só a rede local: %s." % [r["erro"], ip_local])
 		criar(ip_local, porta)
 	lista_mudou.emit()
+
+
+## Endereco do Tailscale deste PC (faixa 100.64.0.0 a 100.127.255.255), ou "" se ele nao estiver ligado.
+static func _ip_tailscale() -> String:
+	return _escolhe_tailscale(IP.get_local_addresses())
+
+
+## Escolhe o endereco da faixa do Tailscale numa lista de IPs. Funcao pura (testada sem rede).
+static func _escolhe_tailscale(ips: PackedStringArray) -> String:
+	for ip in ips:
+		var p: PackedStringArray = ip.split(".")
+		if p.size() != 4 or not p[0].is_valid_int() or not p[1].is_valid_int():
+			continue
+		if int(p[0]) == 100 and int(p[1]) >= 64 and int(p[1]) <= 127:
+			return ip
+	return ""
 
 
 static func _ip_local() -> String:
