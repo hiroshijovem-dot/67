@@ -95,6 +95,7 @@ var _estado_enviado: String = "" # cliente: ultimo estado mandado ao host, em te
 var _chuva_do_host: float = 0.0  # cliente: chuva que o host manda (0 a 1); quem entra segue o host
 var _hora_t: float = 0.0         # tempo ate mandar a hora de novo, se for o host (1 vez por segundo)
 var _criat_t: float = 0.0        # host: tempo ate mandar bichos e monstros aos clientes de novo (10 vezes por segundo)
+var servidor: bool = false       # servidor dedicado (--servidor): sem jogador humano, nao leva dano
 const GOLPE_MAX := 6.0           # maior dano que um golpe de cliente pode trazer (validacao no host)
 var hud_layer: CanvasLayer
 var toque: Toque
@@ -164,6 +165,8 @@ func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	menu.show_main()
 	_start_panorama()
+	if "--servidor" in OS.get_cmdline_args():
+		call_deferred("_inicia_servidor")
 
 
 func _notification(what: int) -> void:
@@ -321,6 +324,47 @@ func _manda_estado_se_mudou() -> void:
 func _clima_do_host(dt: float) -> void:
 	clima.chovendo = _chuva_do_host > 0.5
 	clima.forca = move_toward(clima.forca, _chuva_do_host, dt / Clima.TRANSICAO)
+
+
+## Servidor dedicado (sem tela, numa VM): abre a party no IP publico dado e carrega o mundo do servidor.
+## Sem jogador humano: o host fica parado no spawn e nao leva dano. Uso:
+## ./Blocoverso.x86_64 --headless --servidor --ip=1.2.3.4 [--porta=7777] [--mundo=Servidor]
+## O codigo da party sai no terminal e no arquivo codigo_party.txt, dentro da pasta de mundos.
+func _inicia_servidor() -> void:
+	var ip: String = _arg_cmd("--ip=", "")
+	var porta: int = int(_arg_cmd("--porta=", str(Party.PORTA)))
+	var nome: String = _arg_cmd("--mundo=", "Servidor")
+	if ip == "":
+		push_error("Servidor: faltou --ip=<IP publico da VM>")
+		get_tree().quit(1)
+		return
+	var entrada: Dictionary = {}
+	for e in Saves.list():
+		if str(e.get("nome", "")) == nome:
+			entrada = e
+			break
+	if entrada.is_empty():
+		entrada = Saves.create(nome, randi() % 100000, false)
+	if not party.criar(ip, porta):
+		push_error("Servidor: não consegui abrir a party em %s:%d" % [ip, porta])
+		get_tree().quit(1)
+		return
+	servidor = true
+	Engine.max_fps = 30
+	_start_world(entrada)
+	print("SERVIDOR pronto. Codigo da party: %s" % party.codigo)
+	var f: FileAccess = FileAccess.open(Saves.pasta() + "/codigo_party.txt", FileAccess.WRITE)
+	if f != null:
+		f.store_string(party.codigo + "\n")
+		f.close()
+
+
+## Valor de um argumento --chave=valor da linha de comando, ou o padrao.
+func _arg_cmd(prefixo: String, padrao: String) -> String:
+	for a in OS.get_cmdline_args():
+		if a.begins_with(prefixo):
+			return a.trim_prefix(prefixo)
+	return padrao
 
 
 ## Entra num mundo: carrega o save (ou comeca um novo), gera em volta do jogador e tira o menu.
@@ -1547,6 +1591,8 @@ func _passos(dt: float) -> void:
 
 
 func _sofre(d: float) -> void:
+	if servidor:
+		return
 	sons.toca("dano", -2.0)
 	vida = maxf(0.0, vida - d)
 	sem_dano_t = 0.0
