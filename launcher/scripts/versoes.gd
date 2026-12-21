@@ -4,6 +4,8 @@ extends RefCounted
 
 const EXE_PADRAO_WINDOWS := "Blocoverso.exe"
 const EXE_PADRAO_LINUX := "Blocoverso.x86_64"
+## url de uma versao que ja vem dentro do launcher: nao baixa nada, usa o zip embutido
+const URL_EMBUTIDA := "embutido"
 
 
 ## Devolve {ok, erro, versoes: Array[Dictionary], novidades: Array[Dictionary], descartadas: int}.
@@ -43,7 +45,7 @@ static func valida(d: Variant) -> Dictionary:
 	if not nome_de_pasta_valido(versao):
 		return {}
 	var url: String = str(d.get("url", ""))
-	if not (url.begins_with("https://") or url.begins_with("http://")):
+	if not (url.begins_with("https://") or url.begins_with("http://") or url == URL_EMBUTIDA):
 		return {}
 	var sha: String = str(d.get("sha256", "")).to_lower()
 	if not e_sha256(sha):

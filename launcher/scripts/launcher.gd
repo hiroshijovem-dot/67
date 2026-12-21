@@ -5,6 +5,9 @@ extends Control
 const PAGINAS := ["Jogar", "Instalações", "Novidades", "Pasta do jogo", "Configurações", "Sobre"]
 const ABAS_ESQ := ["Jogar", "Instalações", "Novidades", "Pasta do jogo"]
 const ABAS_DIR := ["Configurações", "Sobre"]
+## Jogo embutido no launcher (gerado por embutir.sh; so existe no executavel que traz o jogo dentro).
+const EMBUTIDO_ZIP := "res://embutido/jogo.zip"
+const EMBUTIDO_LISTA := "res://embutido/lista.json"
 
 var cfg: Dictionary = {}
 var raiz: String = ""
@@ -41,12 +44,14 @@ func _ready() -> void:
 	if not Caminhos.garante_pastas(raiz):
 		_avisa("Não consegui criar as pastas em %s. Escolha outra pasta em Configurações." % raiz, true)
 	_carrega_cache()
+	_mescla_embutido()
 	_mostra("Jogar")
 	_atualiza_tudo()
 	if str(cfg["url_lista"]) == "":
 		_avisa("Configure o endereço da lista de versões em Configurações para baixar o jogo.")
 	else:
 		_busca_lista()
+	_instala_embutidas()
 
 
 # ---------------------------------------------------------------- lista de versoes
@@ -86,6 +91,7 @@ func _lista_chegou(resultado: int, codigo: int, _cabecalhos: PackedStringArray, 
 		return
 	lista = r["versoes"]
 	novidades = r["novidades"]
+	_mescla_embutido()
 	var f: FileAccess = FileAccess.open(Caminhos.launcher(raiz) + "/lista.json", FileAccess.WRITE)
 	if f != null:
 		f.store_string(texto)
@@ -121,12 +127,78 @@ func _instala(versao: String) -> void:
 	if Instalador.instaladas(raiz).has(versao):
 		_avisa("Essa versão já está instalada.")
 		return
+	if str(e["url"]) == Versoes.URL_EMBUTIDA:
+		_instala_embutida(e)
+		return
 	_instalando = versao
 	_barra.visible = true
 	_barra.value = 0.0
 	_avisa("Baixando %s..." % e["nome"])
 	_baixador.baixa(str(e["url"]), Caminhos.downloads(raiz) + "/" + versao + ".zip", str(e["sha256"]))
 	_atualiza_tudo()
+
+
+## Instala a versao que veio dentro do launcher: copia o zip embutido para downloads e segue o mesmo caminho do download.
+func _instala_embutida(e: Dictionary) -> void:
+	var versao: String = str(e["versao"])
+	var zip: String = Caminhos.downloads(raiz) + "/" + versao + ".zip"
+	_instalando = versao
+	_barra.visible = false
+	_avisa("Instalando %s (já vem com o launcher)..." % e["nome"])
+	var erro: String = _copia_embutida(zip, str(e["sha256"]))
+	_baixou(erro == "", erro)
+
+
+## Escreve o zip embutido em destino e confere o sha256. Devolve "" se deu certo, ou o motivo.
+func _copia_embutida(destino: String, sha256: String) -> String:
+	if not FileAccess.file_exists(EMBUTIDO_ZIP):
+		return "o jogo não veio dentro deste launcher"
+	var src: FileAccess = FileAccess.open(EMBUTIDO_ZIP, FileAccess.READ)
+	if src == null:
+		return "não consegui ler o jogo embutido"
+	var dados: PackedByteArray = src.get_buffer(src.get_length())
+	src.close()
+	var dst: FileAccess = FileAccess.open(destino, FileAccess.WRITE)
+	if dst == null:
+		return "não consegui gravar em %s" % destino
+	dst.store_buffer(dados)
+	dst.close()
+	if FileAccess.get_sha256(destino) != sha256.to_lower():
+		DirAccess.remove_absolute(destino)
+		return "o jogo embutido não confere (sha256 diferente)"
+	return ""
+
+
+## Lista embutida no launcher. Vazia se este launcher nao traz jogo dentro.
+func _lista_embutida() -> Array:
+	if not FileAccess.file_exists(EMBUTIDO_LISTA):
+		return []
+	var f: FileAccess = FileAccess.open(EMBUTIDO_LISTA, FileAccess.READ)
+	var r: Dictionary = Versoes.le(f.get_as_text())
+	f.close()
+	return r["versoes"] if r["ok"] else []
+
+
+## Junta a versao embutida na lista, sem repetir uma versao que ja esta la.
+func _mescla_embutido() -> void:
+	for e in _lista_embutida():
+		var ja: bool = false
+		for v in lista:
+			if str(v["versao"]) == str(e["versao"]):
+				ja = true
+		if not ja:
+			lista.append(e)
+
+
+## Ao abrir, instala sozinho a versao embutida que ainda nao esta no PC.
+func _instala_embutidas() -> void:
+	if _ocupado():
+		return
+	var instaladas := Instalador.instaladas(raiz)
+	for e in _lista_embutida():
+		if not instaladas.has(str(e["versao"])):
+			_instala_embutida(e)
+			return
 
 
 func _progresso(fracao: float, texto: String) -> void:
