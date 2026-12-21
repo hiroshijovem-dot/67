@@ -10,6 +10,8 @@ const SEA_NAMES := ["Mar tropical", "Mar temperado", "Mar frio"]
 const ISLAND_TEST := false
 ## Etiqueta do layout do mundo. Edicoes de saves com outra etiqueta (ex.: do continente) sao guardadas em backup.
 const WORLD_TAG := "ilha"
+const SAVE_VERSAO := 2          # 2: edicoes em um arquivo por chunk (1: tudo dentro do save principal)
+var depuracao: bool = false     # F3: mostra ms por quadro e o tamanho das filas do mundo
 
 var world: World
 var player: Player
@@ -203,10 +205,6 @@ func _start_world(entry: Dictionary) -> void:
 	dias = int(sd.get("dias", 0))
 	sobrevivencia = bool(entry.get("sobrevivencia", false))
 	clima.reiniciar()
-	# edicoes de outro layout de mundo cairiam no lugar errado: guarda backup e zera
-	if sd.get("world", "") != WORLD_TAG and sd.get("edits") is Dictionary and not sd["edits"].is_empty():
-		_backup_save(sd, str(entry["id"]))
-		sd["edits"] = {}
 	seed_val = int(entry["seed"])
 	JsNoise.seed = seed_val
 	Gen.island = ISLAND_TEST
@@ -215,7 +213,23 @@ func _start_world(entry: Dictionary) -> void:
 	fome = clampf(float(sd.get("fome", FOME_MAX)), 0.0, FOME_MAX)
 	world = World.new()
 	add_child(world)
-	world.edits = _load_edits(sd)
+	# edicoes: save antigo (versao 1) tem tudo dentro do arquivo principal; o novo tem um arquivo por chunk
+	var edicoes: Dictionary = _load_edits(sd)
+	var fichas: Dictionary = Saves.load_chunks(entry)
+	for ck in fichas:
+		edicoes[ck] = fichas[ck]
+	# outro layout de mundo: as edicoes cairiam no lugar errado. Guarda um backup e zera
+	if sd.get("world", "") != WORLD_TAG and not edicoes.is_empty():
+		var bak: Dictionary = sd.duplicate()
+		bak["edits"] = _edits_json(edicoes)
+		_backup_save(bak, str(entry["id"]))
+		edicoes = {}
+		Saves.limpa_chunks(entry)
+	world.edits = edicoes
+	# save antigo: as edicoes ainda nao viraram arquivo; a proxima gravacao escreve todas
+	if int(sd.get("versao", 1)) < SAVE_VERSAO:
+		for ck in edicoes:
+			world.edits_sujas[ck] = true
 	clouds = _make_clouds()
 	add_child(clouds)
 	_aplica_dia()
@@ -691,6 +705,8 @@ func _update_hud(dt: float) -> void:
 		if Dia.periodo(dia_t) == "Noite":
 			local += " · " + Lua.nome(dias)
 		info_label.text = "X %d  Y %d  Z %d\n%s\n%d FPS%s" % [floori(player.x), floori(player.y), floori(player.z), local, Engine.get_frames_per_second(), mode]
+		if depuracao:
+			info_label.text += "\n%.1f ms/quadro · chunks %d · fila terreno %d · fila malha %d · blocos alterados %d" % [dt * 1000.0, world.chunks.size(), world._gqueue.size(), world._mqueue.size(), world.edits_sujas.size()]
 		_refresh_hotbar()
 	if msg_t > 0.0:
 		msg_t -= dt
@@ -855,6 +871,9 @@ func _process(delta: float) -> void:
 				_say("Você caiu na lava! Voltou para a superfície.", 2.6)
 			elif ev == Player.EV_FALL:
 				_respawn()
+			elif ev == Player.EV_QUEDA and sobrevivencia:
+				_sofre(player.dano_queda)
+				_say("Você caiu de um lugar alto!", 1.6)
 	_water_fx(prev_vy)
 	fish.update(dt, player.x, player.y, player.z)
 	if bichos != null:
@@ -973,6 +992,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_open_inv()
 		elif k == KEY_F:
 			_alterna_voo()
+		elif k == KEY_F3:
+			depuracao = not depuracao
 		elif k == KEY_F5:
 			terceira = not terceira
 			if steve != null:
@@ -1558,14 +1579,20 @@ func _load_edits(sd: Dictionary) -> Dictionary:
 func _save() -> void:
 	if world == null or cur.is_empty():
 		return
-	var ed: Dictionary = {}
-	for ck in world.edits:
-		var inner: Dictionary = {}
-		for ik in world.edits[ck]:
-			inner[str(ik)] = world.edits[ck][ik]
-		ed[ck] = inner
 	var iv: Dictionary = {}
 	for k in inv:
 		iv[str(k)] = inv[k]
-	var data: Dictionary = {"world": WORLD_TAG, "seed": seed_val, "edits": ed, "inv": iv, "hot": hot, "tempo": snappedf(dia_t, 0.0001), "dias": dias, "fome": snappedf(fome, 0.01)}
+	var data: Dictionary = {"versao": SAVE_VERSAO, "world": WORLD_TAG, "seed": seed_val, "inv": iv, "hot": hot, "tempo": snappedf(dia_t, 0.0001), "dias": dias, "fome": snappedf(fome, 0.01)}
 	Saves.write(cur, data)
+	# blocos: so os chunks alterados desde o ultimo save sao regravados
+	for ck in world.edits_sujas:
+		Saves.write_chunk(cur, ck, _edits_json(world.edits.get(ck, {})))
+	world.edits_sujas.clear()
+
+
+## Edicoes de um chunk com as chaves em texto, como o JSON exige.
+func _edits_json(inner: Dictionary) -> Dictionary:
+	var out: Dictionary = {}
+	for ik in inner:
+		out[str(ik)] = inner[ik]
+	return out

@@ -10,6 +10,7 @@ const EYE := 1.62
 const EV_NONE := 0
 const EV_BURN := 1
 const EV_FALL := 2
+const EV_QUEDA := 3      # pousou de altura: dano_queda diz quanto (so a sobrevivencia aplica)
 
 var world
 var x: float = 8.5
@@ -27,6 +28,8 @@ var clock: float = 0.0     # tempo das ondas: o mesmo water_time do quadro princ
 var roll: float = 0.0      # inclinacao da camera na agua, acompanhando a onda
 var wall_hit: bool = false  # o ultimo passo bateu numa parede (usado para pular para fora da agua)
 var leap: float = 0.0       # tempo restante do impulso para fora da agua
+var pico_y: float = 0.0     # ponto mais alto desde que saiu do chao: a queda e medida dali
+var dano_queda: float = 0.0 # dano da ultima queda (em coracoes), zerado a cada passo
 
 
 func _init(w) -> void:
@@ -184,6 +187,11 @@ func physics(dt: float) -> int:
 func _move(dt: float, wx: float, wz: float, space: bool, sprint: bool) -> int:
 	var wb: int = world.get_block(floori(x), floori(y + 0.5), floori(z))
 	in_water = wb == Blk.WATER or wb == Blk.ALGA
+	dano_queda = 0.0
+	if on_ground or in_water or fly:
+		pico_y = y
+	else:
+		pico_y = maxf(pico_y, y)
 	var speed: float
 	if fly:
 		speed = 20.0 if sprint else 11.0
@@ -251,6 +259,8 @@ func _move(dt: float, wx: float, wz: float, space: bool, sprint: bool) -> int:
 	var ny: float = y + vy * dt
 	if collides(x, ny, z):
 		if vy < 0.0:
+			if not on_ground and not fly and not in_water:
+				_pousa(pico_y - y)
 			on_ground = true
 		vy = 0.0
 	else:
@@ -265,4 +275,17 @@ func _move(dt: float, wx: float, wz: float, space: bool, sprint: bool) -> int:
 		return EV_BURN
 	if y < -20.0:
 		return EV_FALL
+	if dano_queda > 0.0:
+		return EV_QUEDA
 	return EV_NONE
+
+
+## Pousou depois de cair `altura` blocos. Acima de 3 blocos machuca (meio coracao por bloco extra);
+## agua e folhas amortecem a queda.
+func _pousa(altura: float) -> void:
+	if altura <= 3.0:
+		return
+	var pe: int = world.get_block(floori(x), floori(y) - 1, floori(z))
+	if pe == Blk.WATER or pe == Blk.ALGA or Blk.is_foliage(pe):
+		return
+	dano_queda = (altura - 3.0) * 0.5

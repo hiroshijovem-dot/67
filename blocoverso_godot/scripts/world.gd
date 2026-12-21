@@ -13,6 +13,7 @@ var mat_algae: StandardMaterial3D
 var mat_leaves: ShaderMaterial
 var mat_water: ShaderMaterial
 var edits_dirty: bool = false
+var edits_sujas: Dictionary = {}  # chunks ("cx,cz") com edicao desde o ultimo save: so esses viram arquivo
 # threads: uma para o terreno (Gen.gen_chunk), outra para as malhas (Mesher.build).
 # Cada pedido leva um numero de serie; resposta de pedido que ja nao vale e descartada.
 var _mutex := Mutex.new()        # protege as filas, as respostas e _quit
@@ -166,6 +167,7 @@ func _put(x: int, y: int, z: int, id: int, keys: Dictionary) -> bool:
 		edits[ek] = {}
 	edits[ek][i] = id
 	edits_dirty = true
+	edits_sujas[ek] = true
 	keys[Vector2i(cx, cz)] = true
 	if lx == 0:
 		keys[Vector2i(cx - 1, cz)] = true
