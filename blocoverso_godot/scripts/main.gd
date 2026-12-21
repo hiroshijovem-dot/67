@@ -58,6 +58,8 @@ var msg_label: Label
 var hot_slots: Array = []       # dicionario por slot da barra: panel, icon, count, num
 var inv_root: Control
 var inv_grid: GridContainer
+var inv_modo: Label
+var inv_hot_slots: Array = []
 var inv_hint: Label
 var inv_open: bool = false
 var mono_reg: SystemFont
@@ -591,7 +593,7 @@ func _setup_hud() -> void:
 	_setup_inventory(cl)
 
 
-## Inventario (tecla E): fundo escuro, caixa #1c2236 e grade de 8 colunas, como o #inv do site.
+## Inventario (tecla E): fundo escuro, caixa #1c2236; layout da referencia: armadura, crafting, grade de 10 colunas e barra.
 func _setup_inventory(cl: CanvasLayer) -> void:
 	inv_root = Control.new()
 	inv_root.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -616,24 +618,91 @@ func _setup_inventory(cl: CanvasLayer) -> void:
 	box.add_theme_stylebox_override("panel", box_style)
 	inv_root.add_child(box)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 6)
+	v.add_theme_constant_override("separation", 8)
 	box.add_child(v)
 	var title := _label(16, true, 0)
 	title.text = "Inventário"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(title)
+	# topo como na referencia: armadura a esquerda, painel do meio (modo e dica), crafting a direita
+	var topo := HBoxContainer.new()
+	topo.add_theme_constant_override("separation", 14)
+	v.add_child(topo)
+	var armadura := VBoxContainer.new()
+	armadura.add_theme_constant_override("separation", 4)
+	topo.add_child(armadura)
+	for tip in ["Capacete: armadura em breve", "Peitoral: armadura em breve", "Calças: armadura em breve", "Botas: armadura em breve"]:
+		armadura.add_child(_slot_vazio(tip))
+	var meio := PanelContainer.new()
+	meio.custom_minimum_size = Vector2(230, 0)
+	meio.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var meio_style := _slot_style(Color(0, 0, 0, 0.45), Color(0.133, 0.133, 0.133), 3)
+	meio_style.set_content_margin_all(10)
+	meio.add_theme_stylebox_override("panel", meio_style)
+	topo.add_child(meio)
+	var meio_v := VBoxContainer.new()
+	meio_v.add_theme_constant_override("separation", 8)
+	meio.add_child(meio_v)
+	inv_modo = _label(14, true, 0)
+	inv_modo.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	meio_v.add_child(inv_modo)
 	inv_hint = _label(12, false, 0)
 	inv_hint.modulate = Color(1, 1, 1, 0.85)
 	inv_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	inv_hint.custom_minimum_size = Vector2(460, 0)
+	inv_hint.custom_minimum_size = Vector2(210, 0)
 	inv_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	v.add_child(inv_hint)
+	meio_v.add_child(inv_hint)
+	# crafting: grade 2x2, seta e resultado (ainda nao existe no jogo, por isso fica apagado)
+	var cr := VBoxContainer.new()
+	cr.add_theme_constant_override("separation", 4)
+	cr.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	topo.add_child(cr)
+	var rot := _label(12, true, 0)
+	rot.text = "Crafting"
+	cr.add_child(rot)
+	var linha_cr := HBoxContainer.new()
+	linha_cr.add_theme_constant_override("separation", 8)
+	cr.add_child(linha_cr)
+	var grade_cr := GridContainer.new()
+	grade_cr.columns = 2
+	grade_cr.add_theme_constant_override("h_separation", 4)
+	grade_cr.add_theme_constant_override("v_separation", 4)
+	linha_cr.add_child(grade_cr)
+	for k in range(4):
+		grade_cr.add_child(_slot_vazio("Crafting em breve"))
+	var seta := _label(24, true, 0)
+	seta.text = ">"
+	seta.modulate = Color(1, 1, 1, 0.5)
+	seta.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	linha_cr.add_child(seta)
+	linha_cr.add_child(_slot_vazio("Resultado em breve"))
+	# guarda: os itens que voce tem, 10 colunas; rola quando passa de 3 linhas
+	var guarda := ScrollContainer.new()
+	guarda.custom_minimum_size = Vector2(0, 3 * 52 + 2 * 4)
+	guarda.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(guarda)
 	inv_grid = GridContainer.new()
-	inv_grid.columns = 8
+	inv_grid.columns = 10
 	inv_grid.add_theme_constant_override("h_separation", 4)
 	inv_grid.add_theme_constant_override("v_separation", 4)
-	inv_grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	v.add_child(inv_grid)
+	inv_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	guarda.add_child(inv_grid)
+	# barra de itens do jogo: clicar num slot seleciona ele
+	var barra_inv := HBoxContainer.new()
+	barra_inv.add_theme_constant_override("separation", 4)
+	barra_inv.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_child(barra_inv)
+	inv_hot_slots = []
+	for i in range(10):
+		var sl: Dictionary = _make_slot(3, true)
+		var p: Panel = sl["panel"]
+		(sl["num"] as Label).text = str(i + 1)
+		p.gui_input.connect(func(ev: InputEvent) -> void:
+			if ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+				_select(i)
+				_refresh_inv_grid())
+		barra_inv.add_child(p)
+		inv_hot_slots.append(sl)
 	var close := Button.new()
 	close.text = "Fechar (E)"
 	close.add_theme_font_override("font", mono_bold)
@@ -644,6 +713,17 @@ func _setup_inventory(cl: CanvasLayer) -> void:
 	close.add_theme_stylebox_override("pressed", _btn_style(Color(0x4a / 255.0, 0x53 / 255.0, 0x70 / 255.0)))
 	close.pressed.connect(func() -> void: _close_inv(true))
 	v.add_child(close)
+
+
+## Slot apagado: marca espaco que a referencia mostra mas o jogo ainda nao tem (armadura, crafting).
+## PASS deixa a roda do mouse passar para a rolagem da guarda.
+func _slot_vazio(tip: String) -> Panel:
+	var p := Panel.new()
+	p.custom_minimum_size = Vector2(52, 52)
+	p.mouse_filter = Control.MOUSE_FILTER_PASS
+	p.tooltip_text = tip
+	p.add_theme_stylebox_override("panel", _slot_style(Color(1, 1, 1, 0.05), Color(0.25, 0.25, 0.25), 2))
+	return p
 
 
 func _btn_style(bg: Color) -> StyleBoxFlat:
@@ -663,10 +743,15 @@ func _layout_vida_fome() -> void:
 
 
 func _refresh_hotbar() -> void:
+	_pinta_barra(hot_slots)
+
+
+## Pinta uma barra de 10 slots (a do jogo e a do inventario): o selecionado ganha borda branca.
+func _pinta_barra(slots: Array) -> void:
 	for i in range(10):
 		var id: int = hot[i]
 		var n: int = int(inv.get(id, 0))
-		var sl: Dictionary = hot_slots[i]
+		var sl: Dictionary = slots[i]
 		var sel: bool = i == selected
 		var p: Panel = sl["panel"]
 		if sel:
@@ -719,6 +804,7 @@ func _refresh_inv_grid() -> void:
 	for c in inv_grid.get_children():
 		inv_grid.remove_child(c)
 		c.queue_free()
+	inv_modo.text = "Modo: " + ("Sobrevivência" if sobrevivencia else "Criativo")
 	inv_hint.text = "Clique num item para colocá-lo no slot %d. Quebrar blocos enche o inventário; colocar gasta." % [selected + 1]
 	var ids: Array = []
 	# sobrevivencia: so os itens que voce tem; criativo: a barra padrao sempre aparece
@@ -732,6 +818,7 @@ func _refresh_inv_grid() -> void:
 		var n: int = int(inv.get(id, 0))
 		var s: Dictionary = _make_slot(2, false)
 		var p: Panel = s["panel"]
+		p.mouse_filter = Control.MOUSE_FILTER_PASS
 		var base_bg := Color(1, 1, 1, 0.1)
 		var base_border := Color(0.333, 0.333, 0.333)
 		p.add_theme_stylebox_override("panel", _slot_style(base_bg, base_border, 2))
@@ -748,6 +835,11 @@ func _refresh_inv_grid() -> void:
 				_refresh_hotbar()
 				_refresh_inv_grid())
 		inv_grid.add_child(p)
+	# completa com casas vazias ate 3 linhas (ou mais, se tiver muitos itens), como na referencia
+	var total: int = maxi(30, ceili(float(ids.size()) / 10.0) * 10)
+	for k in range(total - ids.size()):
+		inv_grid.add_child(_slot_vazio(""))
+	_pinta_barra(inv_hot_slots)
 
 
 func _open_inv() -> void:
@@ -1013,6 +1105,9 @@ func _unhandled_input(event: InputEvent) -> void:
 func _select(i: int) -> void:
 	selected = clampi(i, 0, 9)
 	_refresh_hotbar()
+	# com o inventario aberto, a barra e a dica dele acompanham a selecao
+	if inv_open:
+		_refresh_inv_grid()
 
 
 # ---------------------------------------------------------------- clima, chuva, neve e lua
