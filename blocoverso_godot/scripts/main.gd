@@ -88,6 +88,9 @@ var fomes: Fome = null           # barra de fome (so na sobrevivencia)
 var last_splash_ms: int = -10000
 var menu: Menu
 var party: Party                 # multijogador: a sala e a lista de jogadores (etapa 1)
+var remotos: Remotos             # os outros jogadores do mundo da party (so existe com o mundo aberto)
+var _posicao_t: float = 0.0      # tempo ate mandar a posicao de novo (10 vezes por segundo)
+var _hora_t: float = 0.0         # tempo ate mandar a hora de novo, se for o host (1 vez por segundo)
 var hud_layer: CanvasLayer
 var toque: Toque
 var _toque_avisado: bool = false
@@ -139,6 +142,14 @@ func _ready() -> void:
 	party.name = "Party"
 	add_child(party)
 	menu.ligar_party(party)
+	party.fonte_mundo = _info_mundo
+	party.mundo_chegou.connect(_entra_mundo_remoto)
+	party.mundo_fechou.connect(_mundo_fechou_remoto)
+	party.bloco_chegou.connect(_bloco_chegou)
+	party.bloco_pedido.connect(_bloco_pedido)
+	party.posicoes_chegaram.connect(_posicoes_chegaram)
+	party.hora_chegou.connect(_hora_chegou)
+	party.saiu.connect(_party_saiu)
 	_set_hud(false)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	menu.show_main()
@@ -207,14 +218,85 @@ func _panorama_frame(dt: float) -> void:
 	camera.look_at(pano_c + Vector3(0.0, -1.0, 0.0), Vector3.UP)
 
 
+## O que o host manda a quem entra na party: o mundo como esta agora.
+func _info_mundo() -> Dictionary:
+	return {"nome": String(cur.get("nome", "Mundo")), "seed": seed_val, "sobrevivencia": sobrevivencia, "dia_t": dia_t, "dias": dias, "edits": world.edits}
+
+
+## Entrou na party com o mundo aberto pelo host: abre o mundo dele (nada e gravado aqui).
+func _entra_mundo_remoto(info: Dictionary) -> void:
+	if in_world:
+		return
+	var entry: Dictionary = {"id": "", "nome": info["nome"], "seed": info["seed"], "sobrevivencia": info["sobrevivencia"], "remoto": true}
+	_start_world(entry, info)
+	_say("Você entrou no mundo da party. Nada que você fizer aqui é salvo no seu PC.", 4.0)
+
+
+## O host fechou o mundo: quem estava nele volta ao titulo.
+func _mundo_fechou_remoto() -> void:
+	if in_world and cur.get("remoto", false):
+		_leave_world()
+
+
+## Posicoes dos outros jogadores (o host manda a lista toda).
+func _posicoes_chegaram(dados: Dictionary) -> void:
+	if remotos != null and in_world:
+		remotos.atualizar(dados, party.jogadores, multiplayer.get_unique_id())
+
+
+## Hora do dia que veio do host: quem e cliente segue o host.
+func _hora_chegou(dia: float, dias_v: int) -> void:
+	if in_world and cur.get("remoto", false):
+		dia_t = fposmod(dia, 1.0)
+		dias = dias_v
+
+
+## Bloco mudado por outro jogador (o host mandou): aplica sem avisar de volta.
+func _bloco_chegou(x: int, y: int, z: int, id: int) -> void:
+	if world != null and in_world:
+		world.aplica_remoto(x, y, z, id)
+
+
+## Um cliente pediu um bloco: o host aplica (e a mudanca vai para todos pela party).
+func _bloco_pedido(x: int, y: int, z: int, id: int) -> void:
+	if world != null and in_world:
+		world.set_block(x, y, z, id)
+
+
+## A party acabou (o host fechou ou a conexao caiu): quem estava num mundo remoto volta ao titulo.
+func _party_saiu() -> void:
+	if in_world and cur.get("remoto", false):
+		_leave_world()
+
+
+## Manda a posicao (10 vezes por segundo) e, se for o host, a hora (1 vez por segundo) para a party.
+func _envia_mundo(dt: float) -> void:
+	if not in_world or player == null or party.codigo == "":
+		return
+	_posicao_t += dt
+	if _posicao_t >= 0.1:
+		_posicao_t = 0.0
+		party.envia_posicao(Vector3(player.x, player.y, player.z), player.yaw)
+	if party.e_host:
+		_hora_t += dt
+		if _hora_t >= 1.0:
+			_hora_t = 0.0
+			party.envia_hora(dia_t, dias)
+
+
 ## Entra num mundo: carrega o save (ou comeca um novo), gera em volta do jogador e tira o menu.
-func _start_world(entry: Dictionary) -> void:
+## Com remoto (dados do host), o mundo vem da party: nada e lido nem gravado neste PC.
+func _start_world(entry: Dictionary, remoto: Dictionary = {}) -> void:
 	_stop_panorama()
 	cur = entry
-	var sd: Dictionary = Saves.data(entry)
+	var sd: Dictionary = {} if not remoto.is_empty() else Saves.data(entry)
 	dia_t = fposmod(float(sd.get("tempo", 0.05)), 1.0)
 	dias = int(sd.get("dias", 0))
 	sobrevivencia = bool(entry.get("sobrevivencia", false))
+	if not remoto.is_empty():
+		dia_t = fposmod(float(remoto["dia_t"]), 1.0)
+		dias = int(remoto["dias"])
+		sobrevivencia = bool(remoto["sobrevivencia"])
 	clima.reiniciar()
 	seed_val = int(entry["seed"])
 	JsNoise.seed = seed_val
@@ -223,22 +305,27 @@ func _start_world(entry: Dictionary) -> void:
 	_load_inventory(sd)
 	fome = clampf(float(sd.get("fome", FOME_MAX)), 0.0, FOME_MAX)
 	world = World.new()
+	world.cliente = not remoto.is_empty()
 	add_child(world)
-	# edicoes: save antigo (versao 1) tem tudo dentro do arquivo principal; o novo tem um arquivo por chunk
-	var edicoes: Dictionary = _load_edits(sd)
-	var fichas: Dictionary = Saves.load_chunks(entry)
-	for ck in fichas:
-		edicoes[ck] = fichas[ck]
-	# outro layout de mundo: as edicoes cairiam no lugar errado. Guarda um backup e zera
-	if sd.get("world", "") != WORLD_TAG and not edicoes.is_empty():
-		var bak: Dictionary = sd.duplicate()
-		bak["edits"] = _edits_json(edicoes)
-		_backup_save(bak, str(entry["id"]))
-		edicoes = {}
-		Saves.limpa_chunks(entry)
+	var edicoes: Dictionary = {}
+	if world.cliente:
+		edicoes = remoto["edits"].duplicate(true)
+	else:
+		# edicoes: save antigo (versao 1) tem tudo dentro do arquivo principal; o novo tem um arquivo por chunk
+		edicoes = _load_edits(sd)
+		var fichas: Dictionary = Saves.load_chunks(entry)
+		for ck in fichas:
+			edicoes[ck] = fichas[ck]
+		# outro layout de mundo: as edicoes cairiam no lugar errado. Guarda um backup e zera
+		if sd.get("world", "") != WORLD_TAG and not edicoes.is_empty():
+			var bak: Dictionary = sd.duplicate()
+			bak["edits"] = _edits_json(edicoes)
+			_backup_save(bak, str(entry["id"]))
+			edicoes = {}
+			Saves.limpa_chunks(entry)
 	world.edits = edicoes
 	# save antigo: as edicoes ainda nao viraram arquivo; a proxima gravacao escreve todas
-	if int(sd.get("versao", 1)) < SAVE_VERSAO:
+	if not world.cliente and int(sd.get("versao", 1)) < SAVE_VERSAO:
 		for ck in edicoes:
 			world.edits_sujas[ck] = true
 	clouds = _make_clouds()
@@ -274,12 +361,19 @@ func _start_world(entry: Dictionary) -> void:
 	_set_hud(true)
 	menu.hide_menu()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	remotos = Remotos.new()
+	add_child(remotos)
+	world.bloco_mudou.connect(party.avisa_bloco)
 	_save()
+	if party.e_host:
+		party.abrir_mundo()
 
 
 ## Salva e volta ao menu inicial, liberando o mundo da memoria.
 func _leave_world() -> void:
 	_save()
+	if in_world and party.e_host:
+		party.fechar_mundo()
 	if world != null:
 		remove_child(world)
 		world.free()
@@ -302,10 +396,17 @@ func _leave_world() -> void:
 	if steve != null:
 		steve.queue_free()
 		steve = null
+	if remotos != null:
+		remotos.queue_free()
+		remotos = null
 	player = null
 	if inv_open:
 		_close_inv(false)
+	var era_remoto: bool = bool(cur.get("remoto", false))
 	in_world = false
+	# quem estava no mundo do host sai da party junto com o mundo
+	if era_remoto and party.codigo != "":
+		party.sair()
 	paused = false
 	hl.visible = false
 	_solta_mina()
@@ -1020,10 +1121,13 @@ func _process(delta: float) -> void:
 	if captured:
 		_acoes_mouse(dt)
 	water_time += dt
-	var t_novo: float = dia_t + dt / Dia.DIA_SEG
-	if t_novo >= 1.0:
-		dias += 1
-	dia_t = fposmod(t_novo, 1.0)
+	# o dia so anda no host: quem entrou recebe a hora dele
+	if not cur.get("remoto", false):
+		var t_novo: float = dia_t + dt / Dia.DIA_SEG
+		if t_novo >= 1.0:
+			dias += 1
+		dia_t = fposmod(t_novo, 1.0)
+	_envia_mundo(dt)
 	clima.update(dt)
 	_aplica_dia()
 	_aplica_clima()
@@ -1736,7 +1840,8 @@ func _load_edits(sd: Dictionary) -> Dictionary:
 
 
 func _save() -> void:
-	if world == null or cur.is_empty():
+	# mundo do host (party): quem entrou nao grava nada neste PC
+	if world == null or cur.is_empty() or cur.get("remoto", false):
 		return
 	var iv: Dictionary = {}
 	for k in inv:

@@ -13,6 +13,10 @@ var mat_algae: StandardMaterial3D
 var mat_leaves: ShaderMaterial
 var mat_water: ShaderMaterial
 var edits_dirty: bool = false
+## cliente de um mundo do host (party): nao roda a agua, que e so do host, e nao espalha mudancas sozinho
+var cliente: bool = false
+## mudanca de bloco feita aqui (quebrar, colocar ou agua): a party manda para os outros jogadores
+signal bloco_mudou(x: int, y: int, z: int, id: int)
 var edits_sujas: Dictionary = {}  # chunks ("cx,cz") com edicao desde o ultimo save: so esses viram arquivo
 # threads: uma para o terreno (Gen.gen_chunk), outra para as malhas (Mesher.build).
 # Cada pedido leva um numero de serie; resposta de pedido que ja nao vale e descartada.
@@ -145,6 +149,39 @@ func set_block(x: int, y: int, z: int, id: int) -> void:
 		_enqueue(Vector3i(x, y, z), 0)
 	for k in keys:
 		_remesh(k.x, k.y)
+	bloco_mudou.emit(x, y, z, id)
+
+
+## Aplica uma mudanca que veio do host (outro jogador). Nao avisa de volta: so troca o bloco.
+func aplica_remoto(x: int, y: int, z: int, id: int) -> void:
+	if y < 0 or y >= Gen.CH:
+		return
+	var cx: int = x >> 4
+	var cz: int = z >> 4
+	var lx: int = x & 15
+	var lz: int = z & 15
+	var i: int = Gen.cidx(lx, y, lz)
+	var ek: String = str(cx) + "," + str(cz)
+	if not edits.has(ek):
+		edits[ek] = {}
+	edits[ek][i] = id
+	var cd: ChunkData = chunks.get(Vector2i(cx, cz))
+	if cd == null:
+		return
+	cd.data[i] = id
+	if id != 0 and y > cd.max_y:
+		cd.max_y = y
+	var keys := {Vector2i(cx, cz): true}
+	if lx == 0:
+		keys[Vector2i(cx - 1, cz)] = true
+	if lx == 15:
+		keys[Vector2i(cx + 1, cz)] = true
+	if lz == 0:
+		keys[Vector2i(cx, cz - 1)] = true
+	if lz == 15:
+		keys[Vector2i(cx, cz + 1)] = true
+	for k in keys:
+		_remesh(k.x, k.y)
 
 
 ## Troca um bloco e guarda a edicao, sem refazer malhas. Junta em keys os chunks que mudaram.
@@ -189,6 +226,8 @@ var _flow_last: int = 0
 
 
 func _enqueue(p: Vector3i, delay: int) -> void:
+	if cliente:
+		return
 	_flow.append([p, Time.get_ticks_msec() + delay])
 
 

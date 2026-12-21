@@ -9,6 +9,20 @@ extends Node
 signal lista_mudou
 signal estado(texto: String)
 signal encerrou
+## o cliente recebeu o mundo do host: a main abre o mundo com estas informacoes
+signal mundo_chegou(info: Dictionary)
+## o host fechou o mundo: o cliente sai dele
+signal mundo_fechou
+## um bloco mudou no host (outro jogador): a main aplica no mundo local
+signal bloco_chegou(x: int, y: int, z: int, id: int)
+## o host recebeu um pedido de bloco de um cliente: a main aplica (e isso avisa todos)
+signal bloco_pedido(x: int, y: int, z: int, id: int)
+## posicoes dos jogadores do mundo: peer_id -> [Vector3, yaw] (inclui o host, id 1)
+signal posicoes_chegaram(dados: Dictionary)
+## hora do dia que veio do host
+signal hora_chegou(dia: float, dias: int)
+## saiu da party (por qualquer motivo): a main sai do mundo remoto se estiver nele
+signal saiu
 
 const PORTA := 7777
 const MAX_JOGADORES := 4
@@ -32,6 +46,13 @@ var _ligado: bool = false
 var ocupado: bool = false
 ## true enquanto o cliente espera o host aceitar a entrada
 var _entrando: bool = false
+## host: devolve o estado do mundo para mandar a quem entra {nome, seed, sobrevivencia, dia_t, dias, edits}
+var fonte_mundo: Callable
+## host: true quando ha um mundo aberto para a party
+var mundo_aberto: bool = false
+## host: ultima posicao de cada jogador do mundo: peer_id -> [Vector3, yaw]
+var _posicoes: Dictionary = {}
+var _t_pos: float = 0.0
 
 
 func _ready() -> void:
@@ -176,6 +197,7 @@ func expulsar(quem: int) -> void:
 	_fora.rpc_id(quem, "Você foi removido da Party pelo host.")
 	_derruba_depois(quem)
 	jogadores.erase(quem)
+	_posicoes.erase(quem)
 	_envia_lista()
 	lista_mudou.emit()
 
@@ -246,7 +268,10 @@ func _limpa() -> void:
 	e_host = false
 	jogadores = {}
 	codigo = ""
+	mundo_aberto = false
+	_posicoes = {}
 	lista_mudou.emit()
+	saiu.emit()
 
 
 func _fecha_peer() -> void:
@@ -277,6 +302,7 @@ func _on_saiu(id: int) -> void:
 		return
 	var nome: String = str(jogadores[id]["nome"])
 	jogadores.erase(id)
+	_posicoes.erase(id)
 	estado.emit("%s saiu da Party." % nome)
 	_envia_lista()
 	lista_mudou.emit()
@@ -301,6 +327,8 @@ func _pede_entrada(nome: String, uuid: String, versao: String) -> void:
 	jogadores[quem] = {"nome": _nome_limpo(nome), "uuid": uuid.substr(0, 32)}
 	_aceito.rpc_id(quem)
 	_envia_lista()
+	if mundo_aberto:
+		_mundo.rpc_id(quem, fonte_mundo.call())
 	lista_mudou.emit()
 
 
@@ -324,6 +352,116 @@ func _aceito() -> void:
 func _fora(motivo: String) -> void:
 	estado.emit(motivo)
 	_limpa()
+
+
+# ---------------------------------------------------------------- mundo (etapa 2)
+
+func _process(dt: float) -> void:
+	# o host manda as posicoes dos jogadores 10 vezes por segundo
+	if not e_host or codigo == "" or not mundo_aberto:
+		return
+	_t_pos += dt
+	if _t_pos < 0.1:
+		return
+	_t_pos = 0.0
+	_posicoes_todos.rpc(_posicoes)
+	posicoes_chegaram.emit(_posicoes)
+
+
+## Host: abre o mundo para a party. Quem ja esta na party recebe o mundo na hora.
+func abrir_mundo() -> void:
+	if not e_host:
+		return
+	mundo_aberto = true
+	for id in jogadores:
+		if id != 1:
+			_mundo.rpc_id(id, fonte_mundo.call())
+
+
+## Host: o mundo foi fechado (saiu para o titulo). Quem estava nele sai do mundo e da party.
+func fechar_mundo() -> void:
+	if not e_host:
+		return
+	mundo_aberto = false
+	_posicoes = {}
+	_mundo_fechou.rpc()
+
+
+## Mudanca de bloco feita aqui. O host manda para todos; quem nao e host pede ao host, que decide.
+func avisa_bloco(x: int, y: int, z: int, id: int) -> void:
+	if codigo == "":
+		return
+	if e_host:
+		_bloco_todos.rpc(x, y, z, id)
+	else:
+		_bloco.rpc_id(1, x, y, z, id)
+
+
+## Posicao deste jogador. O host guarda a sua; quem nao e host manda ao host.
+func envia_posicao(p: Vector3, yaw: float) -> void:
+	if codigo == "":
+		return
+	if e_host:
+		_posicoes[1] = [p, yaw]
+	else:
+		_posicao.rpc_id(1, p, yaw)
+
+
+## Hora do dia: so o host manda (o dia so anda la).
+func envia_hora(dia: float, dias: int) -> void:
+	if e_host and codigo != "" and mundo_aberto:
+		_hora.rpc(dia, dias)
+
+
+@rpc("authority", "reliable")
+func _mundo(info: Dictionary) -> void:
+	if not e_host:
+		mundo_chegou.emit(info)
+
+
+@rpc("authority", "reliable")
+func _mundo_fechou() -> void:
+	if not e_host:
+		estado.emit("O host fechou o mundo.")
+		mundo_fechou.emit()
+
+
+## Cliente pediu um bloco. Roda no host: valida e manda a mudanca pela main (que avisa todos).
+@rpc("any_peer", "reliable")
+func _bloco(x: int, y: int, z: int, id: int) -> void:
+	if not e_host or not mundo_aberto:
+		return
+	if id < 0 or Blk.is_item(id) or y < 0 or y >= Gen.CH:
+		return
+	bloco_pedido.emit(x, y, z, id)
+
+
+@rpc("authority", "reliable")
+func _bloco_todos(x: int, y: int, z: int, id: int) -> void:
+	if not e_host:
+		bloco_chegou.emit(x, y, z, id)
+
+
+## Posicao de um cliente, roda no host.
+@rpc("any_peer", "unreliable")
+func _posicao(p: Vector3, yaw: float) -> void:
+	if not e_host:
+		return
+	var quem: int = multiplayer.get_remote_sender_id()
+	if jogadores.has(quem):
+		_posicoes[quem] = [p, yaw]
+
+
+@rpc("authority", "unreliable")
+func _posicoes_todos(dados: Dictionary) -> void:
+	if not e_host:
+		posicoes_chegaram.emit(dados)
+
+
+@rpc("authority", "unreliable")
+func _hora(dia: float, dias: int) -> void:
+	if not e_host:
+		hora_chegou.emit(dia, dias)
 
 
 static func _nome_limpo(n: String) -> String:
