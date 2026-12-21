@@ -370,7 +370,12 @@ func _constroi_ui() -> void:
 	corpo.add_child(lateral)
 	var marca := _texto("BLOCOVERSO", 22)
 	marca.add_theme_color_override("font_color", Color(1.0, 0.85, 0.25))
-	lateral.add_child(marca)
+	var marca_margem := MarginContainer.new()
+	marca_margem.add_theme_constant_override("margin_left", 16)
+	marca_margem.add_theme_constant_override("margin_top", 14)
+	marca_margem.add_theme_constant_override("margin_bottom", 8)
+	marca_margem.add_child(marca)
+	lateral.add_child(marca_margem)
 	for p in PAGINAS:
 		var b := Button.new()
 		b.text = p
