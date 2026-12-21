@@ -19,8 +19,8 @@ signal bloco_chegou(x: int, y: int, z: int, id: int)
 signal bloco_pedido(x: int, y: int, z: int, id: int)
 ## posicoes dos jogadores do mundo: peer_id -> [Vector3, yaw] (inclui o host, id 1)
 signal posicoes_chegaram(dados: Dictionary)
-## hora do dia que veio do host
-signal hora_chegou(dia: float, dias: int)
+## hora do dia e chuva (0 a 1) que vieram do host
+signal hora_chegou(dia: float, dias: int, chuva: float)
 ## saiu da party (por qualquer motivo): a main sai do mundo remoto se estiver nele
 signal saiu
 
@@ -53,6 +53,8 @@ var mundo_aberto: bool = false
 ## host: ultima posicao de cada jogador do mundo: peer_id -> [Vector3, yaw]
 var _posicoes: Dictionary = {}
 var _t_pos: float = 0.0
+## host: estado de cada cliente (inventario, barra, vida, fome), chave = uuid. Vai no save do mundo.
+var estados: Dictionary = {}
 
 
 func _ready() -> void:
@@ -243,10 +245,19 @@ func _tempo_entrada(p: ENetMultiplayerPeer) -> void:
 
 
 ## Sai da party. Se for o host, a sala fecha e os outros recebem o aviso.
-func sair() -> void:
+## esperar_envio: o cliente deixa o ultimo estado chegar ao host antes de cortar a conexao.
+func sair(esperar_envio: bool = false) -> void:
 	if _peer == null and jogadores.is_empty() and codigo == "":
 		return
+	if esperar_envio and not e_host and _peer != null:
+		get_tree().create_timer(0.3).timeout.connect(_limpa_depois.bind(_peer))
+		return
 	_limpa()
+
+
+func _limpa_depois(p: ENetMultiplayerPeer) -> void:
+	if _peer == p:
+		_limpa()
 
 
 # ---------------------------------------------------------------- ligacao e eventos
@@ -328,7 +339,7 @@ func _pede_entrada(nome: String, uuid: String, versao: String) -> void:
 	_aceito.rpc_id(quem)
 	_envia_lista()
 	if mundo_aberto:
-		_mundo.rpc_id(quem, fonte_mundo.call())
+		_mundo.rpc_id(quem, _info_para(str(jogadores[quem]["uuid"])))
 	lista_mudou.emit()
 
 
@@ -375,7 +386,7 @@ func abrir_mundo() -> void:
 	mundo_aberto = true
 	for id in jogadores:
 		if id != 1:
-			_mundo.rpc_id(id, fonte_mundo.call())
+			_mundo.rpc_id(id, _info_para(str(jogadores[id]["uuid"])))
 
 
 ## Host: o mundo foi fechado (saiu para o titulo). Quem estava nele sai do mundo e da party.
@@ -407,10 +418,10 @@ func envia_posicao(p: Vector3, yaw: float) -> void:
 		_posicao.rpc_id(1, p, yaw)
 
 
-## Hora do dia: so o host manda (o dia so anda la).
-func envia_hora(dia: float, dias: int) -> void:
+## Hora do dia e chuva: so o host manda (o dia e o clima so andam la).
+func envia_hora(dia: float, dias: int, chuva: float) -> void:
 	if e_host and codigo != "" and mundo_aberto:
-		_hora.rpc(dia, dias)
+		_hora.rpc(dia, dias, chuva)
 
 
 @rpc("authority", "reliable")
@@ -459,9 +470,58 @@ func _posicoes_todos(dados: Dictionary) -> void:
 
 
 @rpc("authority", "unreliable")
-func _hora(dia: float, dias: int) -> void:
+func _hora(dia: float, dias: int, chuva: float) -> void:
 	if not e_host:
-		hora_chegou.emit(dia, dias)
+		hora_chegou.emit(dia, dias, chuva)
+
+
+# ---------------------------------------------------------------- estado de cada jogador (inventario, vida, fome)
+
+## Cliente: manda o proprio estado ao host, que guarda pelo uuid e grava no save do mundo.
+func envia_estado(d: Dictionary) -> void:
+	if codigo == "" or e_host or _peer == null:
+		return
+	_estado.rpc_id(1, d)
+
+
+## Host: guarda o estado de quem mandou. O cliente pode mandar qualquer coisa, entao o host so aceita o formato certo.
+@rpc("any_peer", "reliable")
+func _estado(d: Dictionary) -> void:
+	if not e_host:
+		return
+	var quem: int = multiplayer.get_remote_sender_id()
+	if not jogadores.has(quem):
+		return
+	estados[str(jogadores[quem]["uuid"])] = estado_limpo(d)
+
+
+## Estado de um jogador no formato do save (inventario com chaves em texto). Valores fora da faixa sao cortados.
+static func estado_limpo(d: Dictionary) -> Dictionary:
+	var inv: Dictionary = {}
+	var bruto: Variant = d.get("inv", {})
+	if bruto is Dictionary:
+		for k in bruto:
+			if str(k).is_valid_int() and int(k) >= 0 and inv.size() < 200:
+				inv[str(int(k))] = clampi(int(bruto[k]), 0, 999)
+	var barra: Array = []
+	var hot: Variant = d.get("hot", [])
+	if hot is Array and hot.size() == 10:
+		for v in hot:
+			barra.append(int(v))
+	# vida e fome vao de 0 a 10 (coracoes e coxas)
+	return {
+		"inv": inv,
+		"hot": barra,
+		"vida": clampf(float(d.get("vida", 10.0)), 0.0, 10.0),
+		"fome": clampf(float(d.get("fome", 10.0)), 0.0, 10.0),
+	}
+
+
+## Dados do mundo para quem entra, com o estado que o host guardou desse jogador (vazio na primeira vez).
+func _info_para(uuid: String) -> Dictionary:
+	var info: Dictionary = fonte_mundo.call()
+	info["estado"] = estados.get(uuid, {})
+	return info
 
 
 static func _nome_limpo(n: String) -> String:
