@@ -26,6 +26,7 @@ var olhar: Vector2 = Vector2.ZERO
 var _dedos: Dictionary = {}      # indice do dedo -> papel ("joy", "olhar", nome do botao, "nada")
 var _origem: Vector2 = Vector2.ZERO
 var _origem_ativa: bool = false
+var voar_ativo: bool = true       # no modo sobrevivencia o jogo desliga o botao Voar e o pulo duplo
 var _fila: Array = []            # acoes de um toque, esperando o jogo ler
 var _ult_pulo: int = 0
 
@@ -62,7 +63,7 @@ func _process(_delta: float) -> void:
 func _botoes() -> Dictionary:
 	var w: float = size.x
 	var h: float = size.y
-	return {
+	var b: Dictionary = {
 		"quebrar": {"c": Vector2(w - 130.0, h - 120.0), "r": 62.0},
 		"colocar": {"c": Vector2(w - 56.0, h - 262.0), "r": 50.0},
 		"pular": {"c": Vector2(w - 262.0, h - 124.0), "r": 48.0},
@@ -70,8 +71,10 @@ func _botoes() -> Dictionary:
 		"pausa": {"c": Vector2(w - 52.0, 52.0), "r": 40.0},
 		"inv": {"c": Vector2(w - 144.0, 52.0), "r": 40.0},
 		"item": {"c": Vector2(w - 236.0, 52.0), "r": 40.0},
-		"voar": {"c": Vector2(w - 328.0, 52.0), "r": 40.0},
 	}
+	if voar_ativo:
+		b["voar"] = {"c": Vector2(w - 328.0, 52.0), "r": 40.0}
+	return b
 
 
 ## Nome do botao sob o dedo, ou "" se nenhum. Com o inventario aberto so vale o Inv.
@@ -124,7 +127,8 @@ func _toca(i: int, p: Vector2) -> void:
 			pulando = true
 			var agora: int = Time.get_ticks_msec()
 			if agora - _ult_pulo < TEMPO_DUPLO:
-				_fila.append("voar")
+				if voar_ativo:
+					_fila.append("voar")
 				_ult_pulo = 0
 			else:
 				_ult_pulo = agora

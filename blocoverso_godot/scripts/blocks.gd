@@ -36,6 +36,9 @@ const GELO := 30
 const GRAVEL := 31
 const OBSIDIAN := 32
 const EMERALD_ORE := 33
+## itens (nao ocupam bloco): comida. Ids a partir de 40 para nunca colidir com os blocos.
+const CARNE := 40
+const MACA := 41
 
 
 static func name_of(id: int) -> String:
@@ -71,6 +74,8 @@ static func name_of(id: int) -> String:
 		GRAVEL: return "Cascalho"
 		OBSIDIAN: return "Obsidiana"
 		EMERALD_ORE: return "Minério de esmeralda"
+		CARNE: return "Carne crua"
+		MACA: return "Maçã"
 	return "?"
 
 
@@ -108,6 +113,8 @@ static func tiles_of(id: int) -> Array:
 		GRAVEL: return [32, 32, 32]
 		OBSIDIAN: return [33, 33, 33]
 		EMERALD_ORE: return [34, 34, 34]
+		CARNE: return [35, 35, 35]
+		MACA: return [36, 36, 36]
 	return [0, 0, 0]
 
 
@@ -124,3 +131,17 @@ static func is_foliage(id: int) -> bool:
 ## Solido = bloqueia o jogador (igual ao isSolid do JS).
 static func is_solid(id: int) -> bool:
 	return id != AIR and id != WATER and id != LAVA and id != ALGA
+
+
+## Item (nao e bloco): desenhado como figura plana no inventario, nao como cubo.
+static func is_item(id: int) -> bool:
+	return id >= CARNE
+
+
+## Comida: quantos pedacos de fome (de 10) o item devolve; 0 se nao for comida.
+static func comida_de(id: int) -> float:
+	if id == CARNE:
+		return 3.0
+	if id == MACA:
+		return 2.0
+	return 0.0

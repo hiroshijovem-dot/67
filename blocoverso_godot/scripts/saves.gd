@@ -23,12 +23,12 @@ static func list() -> Array:
 	return mundos
 
 
-## Cria um mundo vazio na lista e devolve a entrada.
-static func create(nome: String, seed_val: int) -> Dictionary:
+## Cria um mundo vazio na lista e devolve a entrada. Sobrevivencia: sem voar, com fome e inventario vazio no inicio.
+static func create(nome: String, seed_val: int, sobrevivencia: bool = false) -> Dictionary:
 	DirAccess.make_dir_recursive_absolute(DIR)
 	var agora: int = int(Time.get_unix_time_from_system())
 	var id: String = "%d%d" % [agora, randi() % 100000]
-	var entry: Dictionary = {"id": id, "nome": nome, "seed": seed_val, "arquivo": DIR + "/" + id + ".json", "ultimo": agora}
+	var entry: Dictionary = {"id": id, "nome": nome, "seed": seed_val, "arquivo": DIR + "/" + id + ".json", "ultimo": agora, "sobrevivencia": sobrevivencia}
 	var mundos: Array = list()
 	mundos.append(entry)
 	_store(mundos)

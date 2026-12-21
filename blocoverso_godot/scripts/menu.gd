@@ -31,6 +31,8 @@ var play_btn: Button
 var del_btn: Button
 var name_edit: LineEdit
 var seed_edit: LineEdit
+var modo_btn: Button                     # alterna sobrevivencia / criativo para o mundo novo
+var modo_sobrevivencia: bool = true      # mundo novo comeca em sobrevivencia
 var confirm: ConfirmationDialog
 var to_delete: Dictionary = {}
 var sel: Dictionary = {}
@@ -116,7 +118,8 @@ func show_worlds() -> void:
 		var quando := "nunca"
 		if int(e["ultimo"]) != 0:
 			quando = Time.get_datetime_string_from_unix_time(int(e["ultimo"]), true).substr(0, 16)
-		var info := _text("semente %d · %s" % [int(e["seed"]), quando], 12, false, 0, Color(0.75, 0.75, 0.75))
+		var modo: String = "sobrevivência" if bool(e.get("sobrevivencia", false)) else "criativo"
+		var info := _text("%s · semente %d\n%s" % [modo, int(e["seed"]), quando], 12, false, 0, Color(0.75, 0.75, 0.75))
 		info.custom_minimum_size = Vector2(190, 0)
 		info.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		row.add_child(info)
@@ -218,7 +221,11 @@ func _build_create() -> Control:
 	seed_edit.text_submitted.connect(func(_t: String) -> void: _create())
 	_add(v, seed_edit)
 	_add(v, _text("Deixe em branco para um mundo aleatório", 12, false, 1, Color(0.75, 0.75, 0.75)))
-	_add(v, _spacer(8))
+	_add(v, _spacer(4))
+	modo_btn = _button("", 440, func() -> void: _girar_modo())
+	_add(v, modo_btn)
+	_atualizar_modo_btn()
+	_add(v, _spacer(4))
 	var row := _row()
 	row.add_child(_button("Criar mundo novo", 216, func() -> void: _create()))
 	row.add_child(_button("Cancelar", 216, func() -> void: show_worlds()))
@@ -316,11 +323,20 @@ func _atualizar_otim_btns() -> void:
 	toque_btn.text = "Controles de toque: " + Ajustes.nome_toque()
 
 
+func _girar_modo() -> void:
+	modo_sobrevivencia = not modo_sobrevivencia
+	_atualizar_modo_btn()
+
+
+func _atualizar_modo_btn() -> void:
+	modo_btn.text = "Modo: Sobrevivência" if modo_sobrevivencia else "Modo: Criativo"
+
+
 func _create() -> void:
 	var nome: String = name_edit.text.strip_edges()
 	if nome == "":
 		nome = "Novo mundo"
-	var entry: Dictionary = Saves.create(nome, Saves.seed_from_text(seed_edit.text))
+	var entry: Dictionary = Saves.create(nome, Saves.seed_from_text(seed_edit.text), modo_sobrevivencia)
 	play_requested.emit(entry)
 
 

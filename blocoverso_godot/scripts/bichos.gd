@@ -23,6 +23,10 @@ const CAMELO := 4
 const GALINHA := 5
 ## altura do pulo a cada passo (blocos); 0 = nao pula
 const SALTO: Array = [0.0, 0.0, 0.0, 0.12, 0.0, 0.08]
+const VIDA_BICHO := 6.0          # dano que um bicho aguenta (com 4 de dano, dois golpes)
+const MORTO_ESPERA := 8.0        # segundos depois de morrer ate outro bicho nascer perto
+const CARNE_MIN := 1             # carne que cai ao morrer
+const CARNE_MAX := 3
 
 var world
 var nos: Array = []
@@ -36,6 +40,8 @@ var vivo := PackedByteArray()
 var tipo := PackedInt32Array()
 var espera := PackedFloat32Array()
 var passo := PackedFloat32Array()
+var vida := PackedFloat32Array()     # vida de cada bicho (tira com os golpes do jogador)
+var morto_t := PackedFloat32Array()  # segundos que faltam para nascer outro, quando o bicho morreu
 ## cache por especie: material (textura) e pecas (definicao + malha)
 var _especies: Dictionary = {}
 
@@ -51,6 +57,8 @@ func _ready() -> void:
 	tipo.resize(COUNT)
 	espera.resize(COUNT)
 	passo.resize(COUNT)
+	vida.resize(COUNT)
+	morto_t.resize(COUNT)
 	for i in range(COUNT):
 		tipo[i] = -1
 		var no := Node3D.new()
@@ -89,6 +97,12 @@ func _troca_tipo(i: int, t: int) -> void:
 func update(dt: float, px: float, py: float, pz: float) -> void:
 	var me := Vector3(px, py, pz)
 	for i in range(COUNT):
+		if vivo[i] == 2:
+			# bicho morto: some e, depois de um tempo, outro nasce perto do jogador
+			morto_t[i] -= dt
+			if morto_t[i] <= 0.0:
+				_nasce(i, me)
+			continue
 		if vivo[i] == 0 or Vector2(pos[i].x - px, pos[i].z - pz).length() > FAR:
 			_nasce(i, me)
 		if vivo[i] == 1:
@@ -116,9 +130,45 @@ func _nasce(i: int, me: Vector3) -> void:
 		dir[i] = randf() * TAU
 		espera[i] = randf_range(0.0, 2.0)
 		passo[i] = 0.0
+		vida[i] = VIDA_BICHO
 		vivo[i] = 1
 		nos[i].visible = true
 		return
+
+
+## Bicho vivo na frente do olhar, a ate alcance blocos: o mais perto, ou -1. So mira, nao da golpe.
+func mira(olho: Vector3, direcao: Vector3, alcance: float = 3.6) -> int:
+	var melhor := -1
+	var md := alcance
+	for i in range(COUNT):
+		if vivo[i] != 1:
+			continue
+		var v: Vector3 = pos[i] + Vector3(0.0, 0.5, 0.0) - olho
+		var d: float = v.length()
+		if d > 0.01 and d < md and v.normalized().dot(direcao) > 0.93:
+			md = d
+			melhor = i
+	return melhor
+
+
+## Golpe do jogador no bicho da mira. Devolve -1 se nao tinha bicho na frente, 0 se acertou e ele
+## ficou vivo (ele foge do jogador), ou a quantidade de carne que caiu se o bicho morreu.
+func acerta(olho: Vector3, direcao: Vector3, dano: float, alcance: float = 3.6) -> int:
+	var i := mira(olho, direcao, alcance)
+	if i < 0:
+		return -1
+	vida[i] -= dano
+	# anda para longe de quem bateu: a direcao de andar e (-sin dir, -cos dir)
+	var fuga := Vector2(pos[i].x - olho.x, pos[i].z - olho.z)
+	if fuga.length() > 0.01:
+		dir[i] = atan2(-fuga.x, -fuga.y)
+		espera[i] = 0.0
+	if vida[i] > 0.0:
+		return 0
+	vivo[i] = 2
+	morto_t[i] = MORTO_ESPERA
+	nos[i].visible = false
+	return randi_range(CARNE_MIN, CARNE_MAX)
 
 
 ## Que especie pode nascer em cada bioma. -1: bioma sem bicho.

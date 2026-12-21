@@ -70,11 +70,15 @@ var bichos: Bichos = null
 var monstros: Monstros = null   # zumbis, esqueletos e aranhas da noite
 var pipas: Pipas = null         # pipas no ceu das favelas (so de dia)
 var vida: float = VIDA_MAX      # vida do jogador (coracoes)
+const FOME_MAX := 10.0          # fome cheia: 10 coxas
+var fome: float = FOME_MAX      # fome atual (so cai no modo sobrevivencia)
+var sobrevivencia: bool = false # modo do mundo em jogo: sem voar, com fome, inventario que se ganha quebrando
 var sem_dano_t: float = 0.0     # segundos desde o ultimo golpe: depois de 5 s a vida volta
 var regen_t: float = 0.0
 var dor_t: float = 0.0          # tempo do pisca vermelho ao levar dano
 var dor_rect: ColorRect
 var coracoes: Coracoes
+var fomes: Fome = null           # barra de fome (so na sobrevivencia)
 var last_splash_ms: int = -10000
 var menu: Menu
 var hud_layer: CanvasLayer
@@ -197,6 +201,7 @@ func _start_world(entry: Dictionary) -> void:
 	var sd: Dictionary = Saves.data(entry)
 	dia_t = fposmod(float(sd.get("tempo", 0.05)), 1.0)
 	dias = int(sd.get("dias", 0))
+	sobrevivencia = bool(entry.get("sobrevivencia", false))
 	clima.reiniciar()
 	# edicoes de outro layout de mundo cairiam no lugar errado: guarda backup e zera
 	if sd.get("world", "") != WORLD_TAG and sd.get("edits") is Dictionary and not sd["edits"].is_empty():
@@ -207,6 +212,7 @@ func _start_world(entry: Dictionary) -> void:
 	Gen.island = ISLAND_TEST
 	Gen.reset_caches()
 	_load_inventory(sd)
+	fome = clampf(float(sd.get("fome", FOME_MAX)), 0.0, FOME_MAX)
 	world = World.new()
 	add_child(world)
 	world.edits = _load_edits(sd)
@@ -237,6 +243,7 @@ func _start_world(entry: Dictionary) -> void:
 	add_child(steve)
 	steve.visible = terceira
 	_refresh_hotbar()
+	_layout_vida_fome()
 	in_world = true
 	paused = false
 	_set_hud(true)
@@ -547,6 +554,17 @@ func _setup_hud() -> void:
 	coracoes.offset_bottom = -88.0
 	coracoes.offset_top = -104.0
 	cl.add_child(coracoes)
+	# fome, do lado direito da barra (so aparece na sobrevivencia)
+	fomes = Fome.new()
+	fomes.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	fomes.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	fomes.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	fomes.offset_left = 82.0
+	fomes.offset_right = 282.0
+	fomes.offset_bottom = -88.0
+	fomes.offset_top = -104.0
+	fomes.visible = false
+	cl.add_child(fomes)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 4)
 	hb.add_child(row)
@@ -623,6 +641,13 @@ func _btn_style(bg: Color) -> StyleBoxFlat:
 	return st
 
 
+## Sobrevivencia: coracoes a esquerda e fome a direita da barra; criativo: so os coracoes, no centro.
+func _layout_vida_fome() -> void:
+	coracoes.offset_left = -282.0 if sobrevivencia else -99.0
+	coracoes.offset_right = -82.0 if sobrevivencia else 99.0
+	fomes.visible = sobrevivencia
+
+
 func _refresh_hotbar() -> void:
 	for i in range(10):
 		var id: int = hot[i]
@@ -635,9 +660,9 @@ func _refresh_hotbar() -> void:
 		else:
 			p.add_theme_stylebox_override("panel", _slot_style(Color(1, 1, 1, 0.12), Color(0.333, 0.333, 0.333), 3))
 		var icon: TextureRect = sl["icon"]
-		icon.texture = Atlas.icon(id)
+		icon.texture = Atlas.icon(id) if id != Blk.AIR else null
 		icon.modulate = Color(1, 1, 1, 1.0 if n > 0 else 0.35)
-		(sl["count"] as Label).text = str(n)
+		(sl["count"] as Label).text = str(n) if id != Blk.AIR else ""
 
 
 func _say(text: String, secs: float) -> void:
@@ -680,8 +705,10 @@ func _refresh_inv_grid() -> void:
 		c.queue_free()
 	inv_hint.text = "Clique num item para colocá-lo no slot %d. Quebrar blocos enche o inventário; colocar gasta." % [selected + 1]
 	var ids: Array = []
-	for id in HOT_DEFAULT:
-		ids.append(id)
+	# sobrevivencia: so os itens que voce tem; criativo: a barra padrao sempre aparece
+	if not sobrevivencia:
+		for id in HOT_DEFAULT:
+			ids.append(id)
 	for k in inv:
 		if int(inv[k]) > 0 and not ids.has(int(k)):
 			ids.append(int(k))
@@ -839,6 +866,7 @@ func _process(delta: float) -> void:
 	if pipas != null:
 		pipas.update(player.x, player.z, dt, Dia.luz(dia_t))
 	_vida_quadro(dt)
+	_fome_quadro(dt)
 	world.update(player.x, player.z, Ajustes.rd(), 2, 2)
 	var olho := Vector3(player.x, player.y + Player.EYE, player.z)
 	camera.rotation = Vector3(player.pitch, player.yaw, player.roll)
@@ -944,8 +972,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif k == KEY_E:
 			_open_inv()
 		elif k == KEY_F:
-			player.fly = not player.fly
-			player.vy = 0.0
+			_alterna_voo()
 		elif k == KEY_F5:
 			terceira = not terceira
 			if steve != null:
@@ -954,8 +981,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif k == KEY_SPACE:
 			var now: int = Time.get_ticks_msec()
 			if now - last_space_ms < 280:
-				player.fly = not player.fly
-				player.vy = 0.0
+				_alterna_voo()
 			last_space_ms = now
 		elif k >= KEY_1 and k <= KEY_9:
 			_select(k - KEY_1)
@@ -1119,6 +1145,7 @@ func _setup_toque() -> void:
 ## andar, e roda as acoes de um toque (pausa, inventario, item, voar).
 func _entrada_toque() -> void:
 	toque.inv_aberto = inv_open
+	toque.voar_ativo = not sobrevivencia
 	toque.mostra = Ajustes.toque_ativo() and in_world and not paused
 	if not toque.mostra or player == null:
 		toque.pega_olhar()
@@ -1150,6 +1177,15 @@ func _entrada_toque() -> void:
 	player.toque_correr = toque.correndo
 
 
+## Liga e desliga o voo (F, pulo duplo ou botao Voar). Na sobrevivencia nao voa.
+func _alterna_voo() -> void:
+	if sobrevivencia:
+		_say("Na sobrevivência não dá para voar", 1.6)
+		return
+	player.fly = not player.fly
+	player.vy = 0.0
+
+
 func _acao_toque(a: String) -> void:
 	match a:
 		"pausa":
@@ -1164,12 +1200,14 @@ func _acao_toque(a: String) -> void:
 		"item":
 			_select((selected + 1) % 10)
 		"voar":
-			player.fly = not player.fly
-			player.vy = 0.0
+			_alterna_voo()
 
 
 func _add_item(id: int, n: int) -> void:
 	inv[id] = mini(999, int(inv.get(id, 0)) + n)
+	# item novo que ainda nao esta na barra entra no primeiro slot vazio (a sobrevivencia comeca com a barra vazia)
+	if not hot.has(id) and hot.has(Blk.AIR):
+		hot[hot.find(Blk.AIR)] = id
 
 
 ## Segurando o botao esquerdo: um bicho ou monstro na frente leva golpes com intervalo (e o bloco de tras
@@ -1210,7 +1248,8 @@ func _morre() -> void:
 ## Quadro da vida: volta meio coracao por segundo depois de 5 s sem apanhar; pisca de vermelho; atualiza os coracoes.
 func _vida_quadro(dt: float) -> void:
 	sem_dano_t += dt
-	if vida < VIDA_MAX and sem_dano_t > 5.0:
+	# na sobrevivencia a vida so volta com a barriga quase cheia (fome >= 6)
+	if vida < VIDA_MAX and sem_dano_t > 5.0 and (not sobrevivencia or fome >= 6.0):
 		regen_t += dt
 		if regen_t >= 1.0:
 			regen_t -= 1.0
@@ -1218,6 +1257,22 @@ func _vida_quadro(dt: float) -> void:
 	dor_t = maxf(0.0, dor_t - dt)
 	dor_rect.color = Color(0.85, 0.0, 0.0, clampf(dor_t / 0.4, 0.0, 1.0) * 0.35)
 	coracoes.set_vida(vida)
+
+
+## Fome (so na sobrevivencia): andar e correr gastam mais. Com a fome zerada a vida cai devagar, ate 1 coracao.
+func _fome_quadro(dt: float) -> void:
+	if not sobrevivencia:
+		return
+	var veloc: float = Vector2(player.vx, player.vz).length()
+	var gasto: float = 0.01
+	if veloc > 5.5:
+		gasto = 0.05
+	elif veloc > 0.5:
+		gasto = 0.02
+	fome = maxf(0.0, fome - gasto * dt)
+	if fome <= 0.0 and vida > 1.0:
+		vida = maxf(1.0, vida - 0.25 * dt)
+	fomes.set_comida(fome)
 
 
 ## Alcance da mira: para no bloco mirado, assim nao acerta monstro que esta atras de parede.
@@ -1230,18 +1285,30 @@ func _alcance_mira() -> float:
 
 
 func _criatura_na_mira() -> bool:
-	if monstros == null:
-		return false
 	var olho := Vector3(player.x, player.y + Player.EYE, player.z)
 	var dir: Vector3 = -camera.global_transform.basis.z
-	return monstros.mira(olho, dir, _alcance_mira()) >= 0
+	var alc: float = _alcance_mira()
+	if monstros != null and monstros.mira(olho, dir, alc) >= 0:
+		return true
+	return bichos != null and bichos.mira(olho, dir, alc) >= 0
 
 
+## Golpe na criatura da mira. Monstro tem prioridade. Bicho que morre solta carne crua.
 func _golpe_criatura() -> void:
 	var olho := Vector3(player.x, player.y + Player.EYE, player.z)
 	var dir: Vector3 = -camera.global_transform.basis.z
-	if monstros.acerta(olho, dir, DANO_JOGADOR, _alcance_mira()) and steve != null:
+	var alc: float = _alcance_mira()
+	if monstros != null and monstros.mira(olho, dir, alc) >= 0:
+		if monstros.acerta(olho, dir, DANO_JOGADOR, alc) and steve != null:
+			steve.balancar()
+		return
+	var carne: int = bichos.acerta(olho, dir, DANO_JOGADOR, alc)
+	if carne >= 0 and steve != null:
 		steve.balancar()
+	if carne > 0:
+		_add_item(Blk.CARNE, carne)
+		_refresh_hotbar()
+		_say("+%d %s" % [carne, Blk.name_of(Blk.CARNE).to_lower()], 1.2)
 
 
 ## Quebra em andamento: segurando o botao no mesmo bloco, a rachadura avanca ate o bloco cair.
@@ -1301,6 +1368,9 @@ func _quebra_bloco() -> void:
 	# buraco vazio: debaixo do mar, a agua de cima ou dos lados escorre para dentro (World._flow_tick)
 	world.set_block(x, y, z, Blk.AIR)
 	_add_item(id, 1)
+	# folha as vezes solta uma maca
+	if id == Blk.LEAVES and randf() < 0.05:
+		_add_item(Blk.MACA, 1)
 	_refresh_hotbar()
 	_fx_quebra(Vector3(x + 0.5, y + 0.5, z + 0.5), id)
 
@@ -1389,7 +1459,13 @@ func _fx_coloca(x: int, y: int, z: int, id: int) -> void:
 
 
 func _place() -> void:
-	if target.is_empty():
+	var id: int = hot[selected]
+	# comida se come com o botao direito; item que nao e bloco nao se coloca
+	if Blk.is_item(id):
+		if sobrevivencia and Blk.comida_de(id) > 0.0:
+			_come(id)
+		return
+	if target.is_empty() or id == Blk.AIR:
 		return
 	var x: int = target["x"] + target["nx"]
 	var y: int = target["y"] + target["ny"]
@@ -1400,7 +1476,6 @@ func _place() -> void:
 	# nao colocar dentro do proprio corpo
 	if _no_corpo(x, y, z):
 		return
-	var id: int = hot[selected]
 	if int(inv.get(id, 0)) < 1:
 		_say("Sem " + Blk.name_of(id) + " no inventário", 1.8)
 		return
@@ -1409,6 +1484,20 @@ func _place() -> void:
 		steve.balancar()
 	world.set_block(x, y, z, id)
 	_fx_coloca(x, y, z, id)
+	_refresh_hotbar()
+
+
+## Come um pedaco de comida da mao: devolve fome. Nao come se ja esta satisfeito.
+func _come(id: int) -> void:
+	if int(inv.get(id, 0)) < 1:
+		_say("Sem " + Blk.name_of(id) + " no inventário", 1.8)
+		return
+	if fome >= FOME_MAX - 0.01:
+		_say("Você já está satisfeito", 1.6)
+		return
+	inv[id] = int(inv[id]) - 1
+	fome = minf(FOME_MAX, fome + Blk.comida_de(id))
+	_say("Comeu " + Blk.name_of(id).to_lower(), 1.6)
 	_refresh_hotbar()
 
 
@@ -1435,13 +1524,16 @@ func _backup_save(sd: Dictionary, id: String) -> void:
 
 func _load_inventory(sd: Dictionary) -> void:
 	inv = {}
-	if sd.has("inv") and sd["inv"] is Dictionary and not sd["inv"].is_empty():
+	# sobrevivencia com inventario salvo vazio continua vazio (o jogador gastou tudo)
+	var tem_inv: bool = sd.has("inv") and sd["inv"] is Dictionary and (sobrevivencia or not sd["inv"].is_empty())
+	if tem_inv:
 		for k in sd["inv"]:
 			inv[int(k)] = int(sd["inv"][k])
-	else:
+	elif not sobrevivencia:
 		for id in HOT_DEFAULT:
 			inv[id] = 64
-	hot = HOT_DEFAULT.duplicate()
+	# criativo: barra padrao cheia; sobrevivencia: barra vazia (0 = slot livre)
+	hot = HOT_DEFAULT.duplicate() if not sobrevivencia else [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 	if sd.has("hot") and sd["hot"] is Array and sd["hot"].size() == 10:
 		var h: Array = []
 		for v in sd["hot"]:
@@ -1475,5 +1567,5 @@ func _save() -> void:
 	var iv: Dictionary = {}
 	for k in inv:
 		iv[str(k)] = inv[k]
-	var data: Dictionary = {"world": WORLD_TAG, "seed": seed_val, "edits": ed, "inv": iv, "hot": hot, "tempo": snappedf(dia_t, 0.0001), "dias": dias}
+	var data: Dictionary = {"world": WORLD_TAG, "seed": seed_val, "edits": ed, "inv": iv, "hot": hot, "tempo": snappedf(dia_t, 0.0001), "dias": dias, "fome": snappedf(fome, 0.01)}
 	Saves.write(cur, data)

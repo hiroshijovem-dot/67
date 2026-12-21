@@ -65,7 +65,7 @@ static func _imul(a: int, b: int) -> int:
 static func _build() -> void:
 	_img = Image.create(TILE * COLS, TILE * ROWS, false, Image.FORMAT_RGBA8)
 	_img.fill(Color(0, 0, 0, 0))
-	for t in [0, 2, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 14, 16, 17, 18, 13, 19, 20, 21, 22, 23, 25, 26, 27, 28, 29, 30, 24, 31, 32, 33, 34]:
+	for t in [0, 2, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 14, 16, 17, 18, 13, 19, 20, 21, 22, 23, 25, 26, 27, 28, 29, 30, 24, 31, 32, 33, 34, 35, 36]:
 		_paint(t)
 	_tex = ImageTexture.create_from_image(_img)
 
@@ -289,7 +289,60 @@ static func _pixel(t: int, x: int, y: int, r: Mulb) -> Array:
 				return [0.0, 0.0, 0.0, 0.0]
 			var g31: Array = _jit([205, 205, 205], r, 22)
 			return [g31[0], g31[1], g31[2], 255.0]
+		35:
+			return _grade(CARNE_GRADE, CARNE_PAL, x, y)
+		36:
+			return _grade(MACA_GRADE, MACA_PAL, x, y)
 	return [0.0, 0.0, 0.0, 0.0]
+
+
+## Itens de comida em pixel art: cada letra da grade e uma cor da paleta; '.' e transparente.
+static func _grade(g: Array, pal: Dictionary, x: int, y: int) -> Array:
+	var ch: String = String(g[y]).substr(x, 1)
+	if ch == "." or not pal.has(ch):
+		return [0.0, 0.0, 0.0, 0.0]
+	var c: Array = pal[ch]
+	return [float(c[0]), float(c[1]), float(c[2]), 255.0]
+
+
+const CARNE_PAL := {"X": [120, 30, 40], "R": [196, 56, 66], "P": [236, 130, 128], "F": [244, 214, 190], "r": [150, 36, 48]}
+const MACA_PAL := {"R": [206, 36, 44], "H": [255, 150, 150], "r": [150, 24, 32], "S": [96, 62, 34], "G": [76, 156, 64]}
+const CARNE_GRADE := [
+	"................",
+	"................",
+	".....XXXXX......",
+	"....XPPRRRX.....",
+	"...XPRRRRRRX....",
+	"..XPRRRRRRRRX...",
+	"..XRRRRRRRRRX...",
+	".XRRRRFFRRRRX...",
+	".XRRRFFFRRRRRX..",
+	".XRRRRFFFRRrRX..",
+	"..XRRRRRRRrRRX..",
+	"..XRRRRRRRRRRX..",
+	"...XRRRRRRRRX...",
+	"....XXXXXXXX....",
+	"................",
+	"................",
+]
+const MACA_GRADE := [
+	".......S........",
+	"......SS.GG.....",
+	".....SS.GGG.....",
+	".....RRRRRRR....",
+	"....RRRRRRRRR...",
+	"...RHHRRRRRRRR..",
+	"...RHRRRRRRRRR..",
+	"..RRRRRRRRRRRRR.",
+	"..RRRRRRRRRRRRR.",
+	"..RRRRRRRRRRRRr.",
+	"..RRRRRRRRRRRRr.",
+	"...RRRRRRRRRRR..",
+	"...RRRRRRRRRRr..",
+	"....RRRRRRRRr...",
+	".....RRRRRRr....",
+	"......RRRR......",
+]
 
 
 ## Cor media da face de cima do bloco: usada nas particulas de quebra e no efeito de colocar.
@@ -319,8 +372,26 @@ static func cor_medio(id: int) -> Color:
 	return cor
 
 
+## Icone plano de um item (comida): o pixel art 16x16 ampliado 2x, no meio do quadro de 40x40.
+static func item_icon(id: int) -> ImageTexture:
+	if _icons.has(id):
+		return _icons[id]
+	get_texture()
+	var t: int = Blk.tiles_of(id)[0]
+	var reg: Image = _img.get_region(Rect2i((t % COLS) * TILE, (t / COLS) * TILE, TILE, TILE))
+	reg.resize(32, 32, Image.INTERPOLATE_NEAREST)
+	var img := Image.create(40, 40, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	img.blit_rect(reg, Rect2i(0, 0, 32, 32), Vector2i(4, 4))
+	var tex := ImageTexture.create_from_image(img)
+	_icons[id] = tex
+	return tex
+
+
 ## Icone isometrico de um bloco (40x40): mesma composicao do iconFor() do site.
 static func icon(id: int) -> ImageTexture:
+	if Blk.is_item(id):
+		return item_icon(id)
 	if _icons.has(id):
 		return _icons[id]
 	get_texture()
