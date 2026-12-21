@@ -87,6 +87,7 @@ var coracoes: Coracoes
 var fomes: Fome = null           # barra de fome (so na sobrevivencia)
 var last_splash_ms: int = -10000
 var menu: Menu
+var party: Party                 # multijogador: a sala e a lista de jogadores (etapa 1)
 var hud_layer: CanvasLayer
 var toque: Toque
 var _toque_avisado: bool = false
@@ -134,6 +135,10 @@ func _ready() -> void:
 	menu.exit_requested.connect(_leave_world)
 	menu.quit_requested.connect(_quit_game)
 	menu.ajuste_agua.connect(_on_ajuste_agua)
+	party = Party.new()
+	party.name = "Party"
+	add_child(party)
+	menu.ligar_party(party)
 	_set_hud(false)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	menu.show_main()

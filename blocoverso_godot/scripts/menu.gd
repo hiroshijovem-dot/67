@@ -44,6 +44,15 @@ var fps_btn: Button
 var toque_btn: Button
 var som_btn: Button
 var tela_anterior: String = "main"
+var party: Party = null                  # a party (multijogador) ligada a esta tela
+var party_estado: Label                  # ultima mensagem da party (criada, entrou, erro...)
+var party_codigo: Label
+var party_copiar: Button
+var party_criar_btn: Button
+var party_entrada: LineEdit
+var party_entrar_btn: Button
+var party_lista: VBoxContainer
+var party_sair_btn: Button
 
 
 func setup() -> void:
@@ -69,6 +78,7 @@ func setup() -> void:
 	screens["criar"] = _build_create()
 	screens["pausa"] = _build_pause()
 	screens["opcoes"] = _build_opcoes()
+	screens["multi"] = _build_multi()
 	confirm = ConfirmationDialog.new()
 	confirm.dialog_text = "Excluir este mundo? Isso não pode ser desfeito."
 	confirm.get_ok_button().text = "Excluir"
@@ -145,7 +155,7 @@ func hide_menu() -> void:
 
 
 func _show(nome: String) -> void:
-	var com_terra: bool = nome == "mundos" or nome == "criar" or nome == "opcoes"
+	var com_terra: bool = nome == "mundos" or nome == "criar" or nome == "opcoes" or nome == "multi"
 	dirt.visible = com_terra
 	dim.visible = not com_terra
 	dim.color = Color(0, 0, 0, 0.55) if nome == "pausa" else Color(0, 0, 0, 0.18)
@@ -162,6 +172,7 @@ func _build_main() -> Control:
 	_add(v, _text(SPLASHES[randi() % SPLASHES.size()], 16, true, 2, YELLOW))
 	_add(v, _spacer(18))
 	_add(v, _button("Jogar", 400, func() -> void: show_worlds()))
+	_add(v, _button("Multijogador", 400, func() -> void: show_multi()))
 	_add(v, _button("Opções", 400, func() -> void: show_opcoes("main")))
 	_add(v, _button("Sair do jogo", 400, func() -> void: quit_requested.emit()))
 	_add(v, _spacer(10))
@@ -239,6 +250,43 @@ func _build_pause() -> Control:
 	_add(v, _button("Opções", 400, func() -> void: show_opcoes("pausa")))
 	_add(v, _button("Salvar e sair para o título", 400, func() -> void: exit_requested.emit()))
 	_add(v, _button("Sair do jogo", 400, func() -> void: quit_requested.emit()))
+	return _root
+
+
+func _build_multi() -> Control:
+	var v := _screen(480)
+	_add(v, _text("Multijogador", 22, true, 2, Color(1, 1, 1)))
+	_add(v, _text("Crie uma Party e mande o código para seus amigos, ou entre com um código recebido.", 13, false, 1, Color(0.9, 0.9, 0.9)))
+	party_estado = _text("Crie uma Party ou entre com um código.", 13, false, 1, YELLOW)
+	party_estado.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	party_estado.custom_minimum_size = Vector2(480, 0)
+	_add(v, party_estado)
+	party_codigo = _text("", 20, true, 2, TITLE_YELLOW)
+	_add(v, party_codigo)
+	party_copiar = _button("Copiar código", 480, _copiar_codigo)
+	_add(v, party_copiar)
+	party_criar_btn = _button("Criar Party", 480, _criar_party)
+	_add(v, party_criar_btn)
+	party_entrada = LineEdit.new()
+	party_entrada.placeholder_text = "Código da Party (ex.: BLV-ABCDE-FGHJK)"
+	party_entrada.max_length = 20
+	party_entrada.custom_minimum_size = Vector2(480, 38)
+	_style_field(party_entrada)
+	party_entrada.text_submitted.connect(func(_t: String) -> void: _entrar_party())
+	_add(v, party_entrada)
+	party_entrar_btn = _button("Entrar com código", 480, _entrar_party)
+	_add(v, party_entrar_btn)
+	_add(v, _text("Jogadores", 16, true, 1, Color(1, 1, 1)))
+	var box := PanelContainer.new()
+	box.add_theme_stylebox_override("panel", _panel(Color(0, 0, 0, 0.45)))
+	box.custom_minimum_size = Vector2(480, 150)
+	_add(v, box)
+	party_lista = VBoxContainer.new()
+	party_lista.add_theme_constant_override("separation", 4)
+	box.add_child(party_lista)
+	party_sair_btn = _button("Sair da Party", 480, _sair_party)
+	_add(v, party_sair_btn)
+	_add(v, _button("Voltar", 480, func() -> void: _show("main")))
 	return _root
 
 
@@ -364,6 +412,89 @@ func _on_confirm_delete() -> void:
 		Saves.remove(to_delete)
 	to_delete = {}
 	show_worlds()
+
+
+# ---------------------------------------------------------------- multijogador (Party)
+
+## Liga esta tela a uma party (criada pela cena principal) e acompanha suas mudancas.
+func ligar_party(p: Party) -> void:
+	party = p
+	p.lista_mudou.connect(_atualiza_party)
+	p.estado.connect(_party_msg)
+	_atualiza_party()
+
+
+func show_multi() -> void:
+	_atualiza_party()
+	_show("multi")
+
+
+func _party_msg(txt: String) -> void:
+	if party_estado != null:
+		party_estado.text = txt
+
+
+func _criar_party() -> void:
+	if party != null:
+		party.criar_auto()
+
+
+func _entrar_party() -> void:
+	if party != null:
+		party.entrar(party_entrada.text)
+
+
+func _sair_party() -> void:
+	if party != null:
+		party.sair()
+		_party_msg("Você saiu da Party.")
+
+
+func _copiar_codigo() -> void:
+	if party != null and party.codigo != "":
+		DisplayServer.clipboard_set(party.codigo)
+		_party_msg("Código copiado. Mande para seus amigos.")
+
+
+## Redesenha a lista de jogadores e os botoes conforme o estado da party.
+func _atualiza_party() -> void:
+	if party == null or party_lista == null:
+		return
+	for c in party_lista.get_children():
+		party_lista.remove_child(c)
+		c.queue_free()
+	var ids: Array = party.jogadores.keys()
+	ids.sort()
+	if ids.is_empty():
+		party_lista.add_child(_text("Ninguém na Party ainda.", 13, false, 1, Color(0.75, 0.75, 0.75)))
+	var eu: int = multiplayer.get_unique_id()
+	for id in ids:
+		var j: Dictionary = party.jogadores[id]
+		var marca: String = ""
+		if id == 1:
+			marca += "  (host)"
+		if id == eu:
+			marca += "  (você)"
+		var linha := HBoxContainer.new()
+		linha.add_theme_constant_override("separation", 10)
+		var nome := _text(String(j["nome"]) + marca, 14, false, 1, Color(0.95, 0.95, 0.95))
+		nome.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		nome.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		linha.add_child(nome)
+		if party.e_host and id != 1:
+			var k := _button("Expulsar", 110, party.expulsar.bind(id))
+			k.custom_minimum_size = Vector2(110, 30)
+			linha.add_child(k)
+		party_lista.add_child(linha)
+	var em_party: bool = party.codigo != ""
+	party_codigo.visible = em_party and party.e_host
+	party_codigo.text = "Código: " + party.codigo
+	party_copiar.visible = em_party and party.e_host
+	party_criar_btn.visible = not em_party
+	party_criar_btn.disabled = party.ocupado
+	party_entrada.visible = not em_party
+	party_entrar_btn.visible = not em_party
+	party_sair_btn.visible = em_party
 
 
 # ---------------------------------------------------------------- pecas de interface
