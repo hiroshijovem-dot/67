@@ -17,6 +17,13 @@ var dirigindo := false
 var forma := CollisionShape3D.new()
 var tempo_morto := 0.0
 var imune := 0.0
+# agua na roupa e rastro dos pes
+var agua := 0.0               # 1 = pingando, 0 = seca
+var agua_h := 0.0             # ate onde molhou (m)
+var _t_agua := 0.0
+var _gotas: CPUParticles3D
+var _pe := 1.0
+var _ult_pe := Vector3.INF
 
 
 func _ready() -> void:
@@ -94,6 +101,54 @@ func atropelado(v: Veiculo, sp: float) -> void:
 	ferir(maxf(0.0, sp - 3.5) * 5.2, autor, imp if sp > 3.0 else imp * 0.5)
 	if estado == DE_PE and sp > 2.5:
 		derrubar(imp)
+
+
+## Molha e seca a roupa. Entrou no mar ate o joelho, molha ate o joelho.
+func _umidade(dt: float) -> void:
+	_t_agua -= dt
+	if _t_agua > 0.0:
+		return
+	_t_agua = 0.2
+	var fundo := Cidade.MAR - global_position.y
+	var no_mar := fundo > 0.12 and fundo < 6.0
+	if no_mar:
+		agua = 1.0
+		agua_h = maxf(agua_h if agua > 0.0 else 0.0, 2.2 if fundo > 1.15 or estado != DE_PE else fundo + 0.1)
+	elif Jogo.clima.chuva > 0.4 and not has_meta("dentro") and (Jogo.interiores.dentro == null or not Jogo.interiores.dentro.dentro(global_position)) and not dirigindo:
+		if agua < 0.7:
+			agua = minf(0.7, agua + 0.2 * 0.12)
+			agua_h = 2.2
+	elif agua > 0.0:
+		# sol forte seca mais rapido; correr tambem
+		agua = maxf(0.0, agua - 0.2 / (34.0 if Jogo.clima.noite < 0.4 else 55.0))
+	if agua <= 0.0:
+		if agua_h > 0.0:
+			agua_h = 0.0
+			boneco.molhar(0.0)
+		if _gotas:
+			_gotas.queue_free()
+			_gotas = null
+		return
+	boneco.molhar(agua, agua_h / boneco.escala)
+	if _gotas == null and agua > 0.35 and not no_mar and visible:
+		_gotas = Jogo.efeitos.gotas(self)
+	if _gotas:
+		_gotas.emitting = agua > 0.35 and not no_mar and boneco.visible
+
+
+## Marca os pes no chao: fundo na areia, pegada de agua no cimento.
+func _rastro() -> void:
+	if estado != DE_PE or dirigindo:
+		return
+	var p := global_position
+	if _ult_pe != Vector3.INF and p.distance_squared_to(_ult_pe) < (0.36 if boneco.vel < 3.0 else 0.9):
+		return
+	var ant := _ult_pe
+	_ult_pe = p
+	if ant == Vector3.INF or ant.distance_squared_to(p) > 9.0:
+		return
+	_pe = -_pe
+	Jogo.efeitos.pegada(p, p - ant, _pe, agua)
 
 
 ## Cuida do tombo. Devolve true enquanto a pessoa nao controla o corpo.

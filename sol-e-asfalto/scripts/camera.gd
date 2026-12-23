@@ -82,6 +82,8 @@ func _process(dt: float) -> void:
 	else:
 		alvo = j.global_position + Vector3(0, 1.52, 0)
 		dd = [3.7, 5.4, 2.6][perto]
+		if Jogo.interiores and Jogo.interiores.dentro:
+			dd = 2.5
 		if j.mirando:
 			dd = 1.9
 			ombro = 0.55
@@ -100,6 +102,8 @@ func _process(dt: float) -> void:
 	_q.from = _pivo
 	_q.to = quer + b.z * 0.25
 	_q.exclude = [j.get_rid()]
+	if Jogo.interiores and Jogo.interiores.dentro:
+		_q.exclude = [j.get_rid(), Jogo.mundo.corpo_chao.get_rid()]
 	var h := get_world_3d().direct_space_state.intersect_ray(_q)
 	var max_d := dd
 	if not h.is_empty():

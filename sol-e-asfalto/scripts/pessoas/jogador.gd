@@ -59,6 +59,8 @@ func trocar_roupa(ap: Dictionary, nova: String) -> void:
 	add_child(boneco)
 	boneco.visible = antigo.visible
 	boneco.arma_mi.mesh = Armas.malha(arma)
+	if agua > 0.0:
+		boneco.molhar(agua, agua_h)
 	antigo.queue_free()
 
 
@@ -264,6 +266,7 @@ func _physics_process(dt: float) -> void:
 	if t_vida > 9.0 and vida < 45.0 and not morto:
 		vida = minf(45.0, vida + dt * 3.0)
 	mirando = _segura("mirar") and not morto and estado == DE_PE
+	_umidade(dt)
 	if carro:
 		_dirigir(dt)
 		return
@@ -335,7 +338,21 @@ func _physics_process(dt: float) -> void:
 	elif e.length() > 0.1:
 		rotation.y = lerp_angle(rotation.y, atan2(-dir.x, -dir.z), 1.0 - exp(-dt * 11.0))
 	_passos(dt, hv)
+	if is_on_floor():
+		_rastro()
 	_atacar()
+
+
+## Banho, mangueira, lavanderia: q = 1 encharca, 0 seca na hora.
+func molhar(q: float, motivo := "") -> void:
+	agua = q
+	agua_h = 2.2 if q > 0.0 else 0.01
+	_t_agua = 0.0
+	if motivo == "chuveiro":
+		Som.em("agua", global_position, -4.0, 1.2)
+		vida = minf(100.0, vida + 5.0)
+	elif motivo == "seca":
+		Som.tocar("item")
 
 
 func _empurrar() -> void:

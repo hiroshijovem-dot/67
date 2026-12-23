@@ -50,6 +50,7 @@ var atual: Array[Vector3] = []
 var alt_quadril := 0.0
 var alt_atual := 0.0
 var escala := 1.0
+var _mat_agua: ShaderMaterial
 
 
 static func sortear(rng: RandomNumberGenerator, praia := false) -> Dictionary:
@@ -345,6 +346,20 @@ static func _cabeca(m: Malha, d: Dictionary, pele: Color) -> void:
 	if d.has("faixa"):
 		m.cilindro(o + Vector3(0, 0.058, -0.004), 0.119, 0.113, 0.034, 16, d.faixa)
 		m.bola(o + Vector3(0.05, 0.075, -0.112), Vector3(0.022, 0.018, 0.018), 7, 5, d.faixa)
+
+
+## Roupa e pele molhadas: k de 0 (seca) a 1 (pingando), ate a altura h do corpo.
+func molhar(k: float, h := 2.2) -> void:
+	if k <= 0.0:
+		if _mat_agua:
+			corpo_mi.material_override = _mat
+			_mat_agua = null
+		return
+	if _mat_agua == null:
+		_mat_agua = _mat.duplicate()
+		corpo_mi.material_override = _mat_agua
+	_mat_agua.set_shader_parameter("agua", k)
+	_mat_agua.set_shader_parameter("agua_y", h)
 
 
 # --------------------------------------------------------------- animacao

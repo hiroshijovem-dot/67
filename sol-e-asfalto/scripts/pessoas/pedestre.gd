@@ -119,6 +119,14 @@ func _canto_perto() -> void:
 func fugir_de(p: Vector3) -> void:
 	if morto or bravo:
 		return
+	if has_meta("dentro"):
+		# em casa nao tem para onde correr
+		if fixo != "rende" and estado == DE_PE and boneco.modo != "deitado":
+			boneco.rotation.x = 0.0
+			fixo = "rende"
+			boneco.modo = "rende"
+			falar(FALAS_SUSTO[rng.randi() % FALAS_SUSTO.size()])
+		return
 	roteiro.clear()
 	if boneco.modo in ["celular", "filma", "fala", "rende"]:
 		boneco.modo = "livre"
@@ -164,6 +172,10 @@ func ao_morrer(autor: Node) -> void:
 
 
 func ao_levantar() -> void:
+	if has_meta("dentro"):
+		fixo = "rende" if bravo == null else ""
+		boneco.modo = "rende" if bravo == null else "livre"
+		return
 	solto_ = true
 	_canto_perto()
 
@@ -173,6 +185,7 @@ func _physics_process(dt: float) -> void:
 		if morto and tempo_morto > 14.0:
 			queue_free()
 		return
+	_umidade(dt)
 	if fixo != "":
 		return
 	fuga = maxf(0.0, fuga - dt)

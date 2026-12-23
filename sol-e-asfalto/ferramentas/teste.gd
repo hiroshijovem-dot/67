@@ -996,3 +996,389 @@ func t_rampa() -> void:
 		confere(alto > 3.0 and ar > 0.5, "rampa %d: subiu %.1f m, %.1f s no ar, andou %.0f m" % [q, alto, ar, ini.distance_to(v.global_position)])
 		v.queue_free()
 		await seg(0.1)
+
+
+## Fotos de frente de um predio de cada tipo.
+func t_portas() -> void:
+	P.menu.visible = false
+	Jogo.hud.visible = false
+	P.set_process(false)
+	Jogo.clima.hora = 10.0
+	var cam := Camera3D.new()
+	cam.fov = 60.0
+	cam.far = 900.0
+	add_child(cam)
+	var vistos := {}
+	var k := 0
+	for d in Jogo.mundo.predios:
+		var n: int = vistos.get(d.tipo, 0)
+		if n >= (2 if d.tipo in ["casa", "barraco", "sobrado"] else 1) or (n == 0 and d.id % 3 == 1 and d.tipo in ["casa", "barraco"]):
+			continue
+		vistos[d.tipo] = n + 1
+		var f: Vector3 = (d.t as Transform3D).basis.z
+		var o: Vector3 = d.frente
+		cam.look_at_from_position(o + f * 9.0 + f.cross(Vector3.UP) * 5.0 + Vector3(0, 2.6, 0), o + Vector3(0, 1.8, 0), Vector3.UP)
+		cam.current = true
+		await seg(0.1)
+		cam.current = true
+		await foto("porta_%d_%s" % [k, d.tipo])
+		k += 1
+
+
+func t_medidas() -> void:
+	var r := {}
+	for d in Jogo.mundo.predios:
+		if not r.has(d.tipo):
+			r[d.tipo] = {"n": 0, "wmin": 99.0, "wmax": 0.0, "dmin": 99.0, "dmax": 0.0, "hmin": 99.0, "hmax": 0.0, "amin": 99.0}
+		var q: Dictionary = r[d.tipo]
+		q.n += 1
+		q.wmin = minf(q.wmin, d.tam.x); q.wmax = maxf(q.wmax, d.tam.x)
+		q.dmin = minf(q.dmin, d.tam.z); q.dmax = maxf(q.dmax, d.tam.z)
+		q.hmin = minf(q.hmin, d.tam.y); q.hmax = maxf(q.hmax, d.tam.y)
+		q.amin = minf(q.amin, d.tam.x * 0.5 - absf(d.px - d.p.x))
+	for k: String in r: print("  ", k, " ", r[k])
+
+
+# ------------------------------------------------------------------ interiores
+
+const MOBILIA := ["sofa", "tv", "mesa", "cadeira", "cama", "armario", "comoda", "criado", "vaso", "chuveiro", "lavatorio", "tapete", "quadro"]
+const COZINHA := ["geladeira", "fogao", "pia"]
+
+
+## Anda por dentro numa grade com a capsula do jogador; devolve os pontos do chao alcancados.
+func _alcance(i: Interior, ini: Vector3, fora := 1.6) -> Dictionary:
+	var esp := i.get_world_3d().direct_space_state
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.29
+	cap.height = 1.55
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = cap
+	q.collision_mask = 1
+	q.exclude = [Jogo.mundo.corpo_chao.get_rid()]
+	var passo := 0.13
+	var t: Transform3D = i.d.t
+	var cel := func(p: Vector3) -> Vector2i: return Vector2i(roundi(p.x / passo), roundi(p.z / passo))
+	var vistos := {}
+	var fila: Array[Vector2i] = [cel.call(ini)]
+	vistos[fila[0]] = true
+	var ok := {}
+	while not fila.is_empty():
+		var c: Vector2i = fila.pop_back()
+		var p := Vector3(c.x * passo, i.y0 + 0.24 + 0.775, c.y * passo)
+		if p.z > i.z1 + 0.3 + fora or p.z > i.z1 + 0.05 and absf(p.x - i.d.px) > 1.6 or p.x < i.x0 - 1.0 or p.x > i.x1 + 1.0 or p.z < i.z0 - 1.0:
+			continue
+		q.transform = t * Transform3D(Basis.IDENTITY, p)
+		if not esp.intersect_shape(q, 1).is_empty():
+			continue
+		ok[c] = Vector3(p.x, i.y0, p.z)
+		for v: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+			if not vistos.has(c + v):
+				vistos[c + v] = true
+				fila.append(c + v)
+	return ok
+
+
+## Todas as casas, todos os andares: mobilia completa e da para andar da porta ate cada comodo.
+func t_casas() -> void: await _varre_interiores(["casa", "barraco"], 0, 4)
+func t_casas2() -> void: await _varre_interiores(["casa", "barraco"], 1, 4)
+func t_casas3() -> void: await _varre_interiores(["casa", "barraco"], 2, 4)
+func t_casas4() -> void: await _varre_interiores(["casa", "barraco"], 3, 4)
+func t_predios() -> void: await _varre_interiores(["torre", "orla", "sobrado", "boteco", "galpao", "igreja", "garagem", "obra", "farol"], 0, 1)
+
+
+func _varre_interiores(tipos: Array, parte: int, partes: int) -> void:
+	P.set_process(false)
+	Jogo.interiores.set_physics_process(false)
+	var casas := 0
+	var andares := 0
+	var ruins := {}
+	var pior := 0.0
+	var soma := 0.0
+	var nota := func(k: String, d: Dictionary, n: int) -> void:
+		if not ruins.has(k):
+			ruins[k] = []
+		ruins[k].append("%d.%d %s w%.1f d%.1f" % [d.id, n, d.tipo, d.tam.x, d.tam.z])
+	var vez := 0
+	for d: Dictionary in Jogo.mundo.predios:
+		if not d.tipo in tipos:
+			continue
+		vez += 1
+		if vez % partes != parte:
+			continue
+		casas += 1
+		var np := Interiores.pisos(d)
+		for n in np:
+			if n > 2 and n < np - 1 and not d.tipo in ["casa", "barraco"]:
+				continue       # andares iguais do mesmo predio: mesma planta
+			andares += 1
+			var t0 := Time.get_ticks_usec()
+			var i: Interior = Jogo.interiores.abrir(d, n)
+			var ms := (Time.get_ticks_usec() - t0) / 1000.0
+			pior = maxf(pior, ms)
+			soma += ms
+			if i.lar:
+				for m: String in MOBILIA + (COZINHA if d.tipo != "casa" or n == 0 else ["escrivaninha"]):
+					if not i.moveis.has(m):
+						nota.call("sem " + m, d, n)
+			if i.porta_forma:
+				i.porta_forma.disabled = true
+			await get_tree().physics_frame
+			var ini: Vector3 = Vector3(d.px, 0, d.zf + 0.75) if n == 0 else i.chegada.origin
+			if n > 0 and i.chegada == Transform3D.IDENTITY:
+				nota.call("sem chegada", d, n)
+			var ok := _alcance(i, ini)
+			if OS.get_environment("MAPA") == "%d.%d" % [d.id, n]:
+				for zz in range(int(i.z0 / 0.13) - 1, int(i.z1 / 0.13) + 6):
+					var ln := ""
+					for xx in range(int(i.x0 / 0.13) - 1, int(i.x1 / 0.13) + 2):
+						ln += "." if ok.has(Vector2i(xx, zz)) else "#"
+					print("  ", char(97 + (zz + 200) % 26), ln)
+				print("  px ", d.px, " s ", i.s, " x ", i.x0, "..", i.x1, " z ", i.z0, "..", i.z1, " chegada ", i.chegada.origin)
+			var la := false
+			for c: Vector2i in ok:
+				if ok[c].z < i.z1 - 0.3:
+					la = true
+					break
+			if not la:
+				nota.call("nao entra", d, n)
+			else:
+				for q in i.pontos:
+					var pl: Vector3 = (d.t as Transform3D).affine_inverse() * (q.p as Vector3)
+					var da := false
+					for c: Vector2i in ok:
+						if Vector2(ok[c].x - pl.x, ok[c].z - pl.z).length() < q.raio - 0.1:
+							da = true
+							break
+					if not da:
+						nota.call("nao alcanca: " + q.txt, d, n)
+				for c: Vector2i in ok:
+					var v: Vector3 = ok[c]
+					if v.x < i.x0 - 0.1 or v.x > i.x1 + 0.1 or v.z < i.z0 - 0.1:
+						if v.z < i.z1 - 0.1:
+							nota.call("vaza da parede", d, n)
+							break
+				if n > 0 or i.lar:
+					var cg := i.chegada
+					if cg != Transform3D.IDENTITY:
+						var cc := Vector2i(roundi(cg.origin.x / 0.13), roundi(cg.origin.z / 0.13))
+						if not ok.has(cc):
+							nota.call("chegada presa", d, n)
+			for g in i.gente:
+				if is_instance_valid(g) and g.boneco.modo != "deitado":
+					var gl: Vector3 = (d.t as Transform3D).affine_inverse() * g.global_position
+					if gl.x < i.x0 or gl.x > i.x1 or gl.z < i.z0 or gl.z > i.z1:
+						nota.call("morador fora", d, n)
+			Jogo.interiores.fechar(d.id)
+	print("  %d predios, %d andares; montar: media %.1f ms, pior %.1f ms" % [casas, andares, soma / maxi(1, andares), pior])
+	for k: String in ruins:
+		print("  ", k, ": ", ruins[k].size(), "  ", ", ".join((ruins[k] as Array).slice(0, 5)))
+	confere(ruins.is_empty(), "%d andares de %s completos e com caminho livre" % [andares, tipos])
+
+
+## Fotos por dentro: um de cada tipo, com a camera em dois cantos.
+func t_dentro() -> void: await _fotos_dentro(["casa", "barraco"])
+func t_dentro2() -> void: await _fotos_dentro(["torre", "orla", "sobrado"])
+func t_dentro3() -> void: await _fotos_dentro(["boteco", "galpao", "igreja", "garagem", "farol", "obra"])
+
+
+func _fotos_dentro(tipos: Array) -> void:
+	await iniciar()
+	P.set_process(false)
+	Jogo.interiores.set_physics_process(false)
+	Jogo.jogador.set_physics_process(false)
+	Jogo.jogador.visible = false
+	Jogo.camera.set_process(false)
+	Jogo.camera.set_physics_process(false)
+	Jogo.hud.visible = false
+	Jogo.clima.hora = 10.0
+	var cam := Camera3D.new()
+	cam.fov = 78.0
+	cam.near = 0.05
+	cam.far = 500.0
+	add_child(cam)
+	var vistos := {}
+	for d: Dictionary in Jogo.mundo.predios:
+		var ch: String = d.tipo + d.get("ramo", "")
+		var n: int = vistos.get(ch, 0)
+		if not d.tipo in tipos or n >= 1:
+			continue
+		if d.tipo in ["casa"] and d.tam.y < 4.0 or d.id % 3 == 1 and d.tipo in ["casa", "barraco", "orla"]:
+			continue
+		vistos[ch] = n + 1
+		Jogo.jogador.global_position = d.frente
+		for a in ([0, 1] if d.tipo in ["casa", "orla", "torre", "sobrado"] and Interiores.pisos(d) > 1 and d.get("ramo", "") in ["", "lanchonete"] else [0]):
+			var i: Interior = Jogo.interiores.abrir(d, a)
+			Jogo.interiores.dentro = i
+			Jogo.interiores._recorte(d.frente)
+			var t: Transform3D = d.t
+			var zm := (i.z0 + i.z1) * 0.5
+			var cs: Array = [[Vector3(i.x0 + 0.35, i.y0 + 2.1, i.z1 - 0.35), Vector3(i.x1 - 0.6, i.y0 + 0.4, zm - 0.6)], [Vector3(i.x1 - 0.35, i.y0 + 2.1, zm + 0.5), Vector3(i.x0 + 0.6, i.y0 + 0.6, i.z1 - 1.0)]]
+			if i.lar:
+				var longe := i.x1 if i.s > 0.0 else i.x0
+				cs.append([Vector3(i.px + i.s * 0.3, i.y0 + 2.1, zm - 0.45), Vector3(longe - i.s * 1.0, i.y0 + 0.3, i.z0 + 0.7)])
+				cs.append([Vector3(i.px - i.s * 0.25, i.y0 + 2.1, zm - 0.45), Vector3((i.x0 if i.s > 0.0 else i.x1) + i.s * 0.5, i.y0 + 0.3, i.z0 + 0.8)])
+			if d.tipo == "farol":
+				cs = [[Vector3(-1.2, 1.9, 2.3), Vector3(0.6, 1.2, -1.5)]]
+			if d.tipo == "casa":
+				cs[0][0].x = i.px
+			await seg(0.3)
+			for k in cs.size():
+				cam.look_at_from_position(t * cs[k][0], t * cs[k][1], Vector3.UP)
+				cam.current = true
+				await foto("dentro_%s_%d_%d" % [ch, a, k])
+			Jogo.interiores.fechar(d.id)
+
+
+func t_rasos() -> void:
+	var h := {}
+	for d: Dictionary in Jogo.mundo.predios:
+		if d.tipo in ["casa", "barraco"]:
+			for v: Dictionary in d.vols:
+				var k := "%s prof %.0f" % [d.tipo, v.tam.z]
+				h[k] = h.get(k, 0) + 1
+				var l := "%s larg %.0f" % [d.tipo, v.tam.x]
+				h[l] = h.get(l, 0) + 1
+	print("  ", h)
+
+
+func _aperta(a: String, dur := 0.05) -> void:
+	for ap: bool in [true, false]:
+		var ev := InputEventAction.new()
+		ev.action = a
+		ev.pressed = ap
+		Input.parse_input_event(ev)
+		await seg(dur if ap else 0.05)
+
+
+func _anda_ate(alvo: Vector3, folga := 0.35, t := 6.0) -> bool:
+	var j := Jogo.jogador
+	Input.action_press("frente")
+	for _i in int(t * 60):
+		var v := alvo - j.global_position
+		v.y = 0.0
+		if v.length() < folga:
+			break
+		Jogo.camera.yaw = atan2(-v.x, -v.z)
+		await get_tree().physics_frame
+	Input.action_release("frente")
+	return Vector2(alvo.x - j.global_position.x, alvo.z - j.global_position.z).length() < folga + 0.25
+
+
+## Joga de verdade: vem da rua, abre a porta com E, anda pela casa, mexe em tudo, sobe para a laje.
+func t_visita() -> void:
+	await iniciar()
+	var j := Jogo.jogador
+	Jogo.clima.hora = 15.0
+	var feitas := 0
+	for d: Dictionary in Jogo.mundo.predios:
+		if not d.tipo in ["casa", "barraco"] or d.id % 41 != 3:
+			continue
+		if feitas >= int(OS.get_environment("NV") if OS.has_environment("NV") else "3"):
+			break
+		feitas += 1
+		var t: Transform3D = d.t
+		var fz := t.basis.z
+		j.global_position = d.frente + fz * 1.2 + Vector3(0, 0.4, 0)
+		j.velocity = Vector3.ZERO
+		await seg(1.0)
+		confere(Jogo.interiores.ativos.has(d.id), "%s %d montou ao chegar" % [d.tipo, d.id])
+		if not Jogo.interiores.ativos.has(d.id):
+			continue
+		var i: Interior = Jogo.interiores.ativos[d.id]
+		await _anda_ate(d.frente, 0.3)
+		await seg(0.2)
+		var txt: String = Jogo.interiores.acao(j.global_position)
+		print("  na porta: ", txt, " ctx=", P.ctx_e, " gente=", i.gente.size())
+		await _aperta("falar", 1.7 if i.trancada else 0.05)
+		await seg(0.8)
+		confere(i.porta_k > 0.9, "porta abriu k=%.2f" % i.porta_k)
+		var ce := func(x: float, z: float) -> Vector3: return t * Vector3(x, d.p.y, z)
+		confere(await _anda_ate(ce.call(d.px, i.z1 - 1.0)), "entrou")
+		confere(Jogo.interiores.dentro == i, "sabe que esta dentro; y=%.2f piso=%.2f" % [j.global_position.y - t.origin.y, i.y0])
+		if feitas == 1: await foto("visita_sala")
+		var zm: float = i.z1 - clampf((i.z1 - i.z0) * 0.52, 4.4, 5.3)
+		await _anda_ate(ce.call(d.px + i.s * 0.6, zm + 0.8))
+		confere(await _anda_ate(ce.call(d.px + i.s * 0.6, zm - 0.9)), "chegou no quarto")
+		if feitas == 1: await foto("visita_quarto")
+		var din := Jogo.dinheiro
+		for q in i.pontos:
+			if q.txt.contains("gavetas"):
+				j.global_position = q.p + Vector3(0, 0.1, 0)
+				await seg(0.2)
+				await _aperta("falar", 2.0)
+				print("  gavetas: ", Jogo.dinheiro - din, " nivel ", Jogo.policia.nivel)
+				break
+		for nome: String in ["Tomar banho", "Ligar a TV", "Abrir a geladeira"]:
+			for q in i.pontos.duplicate():
+				if q.txt == nome:
+					j.global_position = q.p + Vector3(0, 0.1, 0)
+					await seg(0.2)
+					await _aperta("falar")
+					await seg(0.2)
+					if nome == "Tomar banho":
+						confere(j.agua > 0.9, "saiu molhada do banho %.2f" % j.agua)
+						if feitas == 1: await foto("visita_banho")
+					elif nome == "Ligar a TV":
+						confere(i.tv_ligada, "TV ligou")
+						if feitas == 1: await foto("visita_tv")
+		if Interiores.pisos(d) > 1:
+			await Jogo.interiores.ir(d, 1)
+			await seg(0.4)
+			confere(Jogo.interiores.dentro != null and Jogo.interiores.dentro.andar == 1 and j.is_on_floor(), "subiu para o andar 1, y=%.2f" % (j.global_position.y - t.origin.y))
+		if d.has("topo"):
+			await Jogo.interiores.ir(d, -1)
+			await seg(0.6)
+			confere(j.is_on_floor() and Jogo.interiores.acao(j.global_position) == "Descer", "na laje: %s y=%.2f topo=%.2f" % [Jogo.interiores.acao(j.global_position), j.global_position.y, d.topo.y])
+			if feitas == 2: await foto("visita_laje")
+		Jogo.policia.limpar() if Jogo.policia.has_method("limpar") else null
+		await Jogo.interiores.ir(d, 0)
+		await seg(0.3)
+		i = Jogo.interiores.ativos[d.id]
+		i.trancada = false
+		i.porta_alvo = 1.0
+		await seg(0.6)
+		await _anda_ate(ce.call(d.px, i.z1 - 0.9))
+		confere(await _anda_ate(d.frente + fz * 1.5), "saiu de casa")
+		confere(Jogo.interiores.dentro == null, "sabe que saiu")
+		j.global_position = d.frente + fz * 40.0 + Vector3(0, 3, 0)
+		await seg(0.6)
+		confere(not Jogo.interiores.ativos.has(d.id), "interior foi embora")
+
+
+## Entra no mar, sai pingando, deixa pegadas e seca.
+func t_molhado() -> void:
+	await iniciar()
+	var j := Jogo.jogador
+	Jogo.clima.hora = 16.0
+	var lim := Cidade.limite()
+	var praia := Vector2(-40, lim.end.y + 30.0)
+	var mar := praia
+	while Jogo.mundo.altura_malha(mar) > Cidade.MAR - 1.0 and mar.y < lim.end.y + 200.0:
+		mar.y += 1.0
+	var seco := praia
+	while Jogo.mundo.altura_malha(seco) > Cidade.MAR + 0.5 and seco.y < mar.y:
+		seco.y += 1.0
+	var w := func(u: Vector2) -> Vector3:
+		var p := Cidade.warp(u)
+		return Vector3(p.x, Jogo.mundo.altura_malha(u) + 0.3, p.y)
+	j.global_position = w.call(seco - Vector2(0, 8))
+	await seg(0.6)
+	await _anda_ate(w.call(seco), 0.5, 6.0)
+	confere(j.agua == 0.0, "seca na areia")
+	confere(Jogo.efeitos._pg_i > 6, "deixou %d pegadas na areia" % Jogo.efeitos._pg_i)
+	Jogo.camera.yaw += PI
+	Jogo.camera.pitch = -0.5
+	await seg(0.4)
+	await foto("pegadas")
+	Jogo.camera.pitch = -0.12
+	await _anda_ate(w.call(mar), 0.8, 14.0)
+	await seg(0.5)
+	confere(j.agua > 0.9, "molhou no mar: %.2f ate %.1f m" % [j.agua, j.agua_h])
+	await _anda_ate(w.call(seco - Vector2(0, 3)), 0.6, 14.0)
+	Jogo.camera.yaw += PI * 0.8
+	await seg(0.4)
+	confere(j.agua > 0.5 and j._gotas != null, "saiu pingando: %.2f" % j.agua)
+	await foto("molhada")
+	var t0 := j.agua
+	await seg(8.0)
+	confere(j.agua < t0 - 0.1, "vai secando: %.2f" % j.agua)

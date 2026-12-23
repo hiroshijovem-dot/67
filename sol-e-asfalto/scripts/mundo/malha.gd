@@ -117,6 +117,14 @@ func disco(p: Vector3, r: float, seg: int, cor: Color) -> void:
 		ix.append(base); ix.append(base + i + 2); ix.append(base + i + 1)
 
 
+## Disco virado para baixo (luminarias, tetos redondos).
+func disco_baixo(p: Vector3, r: float, seg: int, cor: Color) -> void:
+	for i in seg:
+		var a := TAU * i / seg
+		var b := TAU * (i + 1) / seg
+		tri(p, p + Vector3(cos(a) * r, 0, sin(a) * r), p + Vector3(cos(b) * r, 0, sin(b) * r), cor)
+
+
 ## Elipsoide (copas de arvore, cabecas, frutas...). ruido deforma a superficie.
 func bola(p: Vector3, r: Vector3, seg: int, an: int, cor: Color, ruido := 0.0, cor2 := Color(0, 0, 0, 0)) -> void:
 	var base := v.size()

@@ -4,6 +4,10 @@ shader_type spatial;
 global uniform float noite;
 global uniform float molhado;
 varying vec3 wp;
+// sala aberta agora: o terreno nao aparece dentro dela
+uniform mat4 sala_inv;
+uniform vec3 sala_c;
+uniform vec3 sala_meia = vec3(0.0);
 varying flat vec3 fixo;
 float h1(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float ns(vec2 p) { vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -11,6 +15,10 @@ float ns(vec2 p) { vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 
 float fx(float x, float a, float b, float e) { return smoothstep(a - e, a + e, x) * (1.0 - smoothstep(b - e, b + e, x)); }
 void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; fixo = vec3(UV2, COLOR.r); }
 void fragment() {
+	if (sala_meia.x > 0.0) {
+		vec3 qs = abs((sala_inv * vec4(wp, 1.0)).xyz - sala_c);
+		if (all(lessThan(qs, sala_meia))) discard;
+	}
 	int t = int(fixo.x + 0.5);
 	vec2 p = wp.xz;
 	float e = clamp(fwidth(p.x) + fwidth(p.y), 0.01, 1.0);

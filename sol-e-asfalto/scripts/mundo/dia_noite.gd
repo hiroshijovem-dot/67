@@ -129,6 +129,7 @@ func _process(dt: float) -> void:
 	if cam:
 		pingos.global_position = cam.global_position + Vector3(0, 12, 0) - cam.global_basis.z * 8.0
 	pingos.emitting = chuva > 0.25
+	pingos.visible = Jogo.interiores == null or Jogo.interiores.dentro == null
 	if feixe:
 		feixe.rotation.y = relogio * 0.7
 		feixe.visible = noite > 0.15

@@ -38,9 +38,10 @@ func _ready() -> void:
 	Jogo.missoes = Missoes.new()
 	Jogo.lojas = Lojas.new()
 	Jogo.vida = VidaUrbana.new()
+	Jogo.interiores = Interiores.new()
 	Jogo.camera = Camera.new()
 	Jogo.hud = Hud.new()
-	for n: Node in [Jogo.efeitos, Jogo.transito, Jogo.policia, Jogo.missoes, Jogo.lojas, Jogo.vida, Jogo.camera]:
+	for n: Node in [Jogo.efeitos, Jogo.transito, Jogo.policia, Jogo.missoes, Jogo.lojas, Jogo.vida, Jogo.interiores, Jogo.camera]:
 		n.process_mode = Node.PROCESS_MODE_PAUSABLE
 		add_child(n)
 	add_child(Jogo.hud)
@@ -51,6 +52,7 @@ func _ready() -> void:
 	await get_tree().physics_frame
 	Jogo.lojas.montar()
 	Jogo.vida.montar()
+	Jogo.interiores.montar()
 	Jogo.aplicar_conf()
 	Jogo.clima.hora = 16.6
 	pronto = true
@@ -85,7 +87,7 @@ func comecar(continua: bool) -> void:
 	j.aparencia = Jogo.aparencia(ap)
 	Jogo.jogador = j
 	adicionar(j)
-	if ap != "Macacão da oficina":
+	if ap != "Macacão da oficina" or Jogo.progresso.get("cabelo", 0) != 0:
 		Jogo.vestir(ap)
 	j.global_position = Jogo.mundo.locais.casa + Vector3(0, 0.3, 0)
 	var f: Vector3 = Jogo.mundo.frentes.casa
@@ -213,6 +215,12 @@ func _contexto() -> void:
 				_segura = Jogo.vida.consertar
 			else:
 				_faz = Jogo.vida.usar.bind(p)
+		elif Jogo.interiores.acao(p) != "":
+			ctx_e = Jogo.interiores.acao(p)
+			if ctx_e.begins_with("Segure"):
+				_segura = Jogo.interiores.segurar
+			else:
+				_faz = Jogo.interiores.usar.bind(p)
 		elif p.distance_to(L.casa) < 2.6 and not Jogo.missoes.ativa and Jogo.policia.nivel == 0:
 			ctx_e = "Dormir e salvar"
 			_faz = _dormir

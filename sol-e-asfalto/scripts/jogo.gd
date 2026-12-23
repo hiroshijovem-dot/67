@@ -20,6 +20,7 @@ var efeitos: Efeitos
 var principal: Node
 var lojas: Lojas
 var vida: VidaUrbana
+var interiores: Interiores
 
 var veiculos: Array[Veiculo] = []
 var pessoas: Array[Humano] = []
@@ -180,12 +181,20 @@ func aparencia(look: String) -> Dictionary:
 	var d: Dictionary = Loja.LOOKS.get(look, {"d": {}}).d
 	for k: String in d:
 		a[k] = d[k]
+	var c: Array = Interiores.CABELOS[int(progresso.get("cabelo", 0))]
+	a["cabelo"] = c[0]
+	a["cor_cabelo"] = c[1]
 	return a
 
 
 func vestir(look: String) -> void:
 	progresso.look = look
-	jogador.trocar_roupa(aparencia(look), "faisca" if look == "Macacão da oficina" else "faisca_" + look)
+	var l: Array = progresso.get("roupas", ["Macacão da oficina"])
+	if not look in l:
+		l.append(look)
+	progresso.roupas = l
+	var c := int(progresso.get("cabelo", 0))
+	jogador.trocar_roupa(aparencia(look), "faisca" if look == "Macacão da oficina" and c == 0 else "faisca_%s_%d" % [look, c])
 
 
 # ---------------------------------------------------------------- Buxixo, a rede social da cidade

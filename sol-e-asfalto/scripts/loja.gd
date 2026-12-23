@@ -74,6 +74,9 @@ func _ready() -> void:
 	luz.light_color = Color(1.0, 0.93, 0.8)
 	luz.light_energy = 2.4
 	luz.omni_range = 11.0
+	luz.distance_fade_enabled = true
+	luz.distance_fade_begin = 45.0
+	luz.distance_fade_length = 10.0
 	luz.omni_attenuation = 0.8
 	luz.light_specular = 0.2
 	luz.visible = false
