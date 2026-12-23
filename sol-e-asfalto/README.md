@@ -34,4 +34,3 @@ Jogo de mundo aberto em 3D feito na Godot 4.7: uma cidade praiana inventada, a B
 - `scripts/`: código do jogo. `mundo/` gera a cidade, `veiculos/`, `pessoas/` e `ui/` cuidam do resto.
 - `shaders/`, `audio/`, `fontes/`: visual, sons (gerados por `ferramentas/gerar_audio.py`) e letras.
 - `ferramentas/teste.tscn`: testes automáticos, por exemplo `godot --headless --fixed-fps 60 res://ferramentas/teste.tscn -- m1`.
-- `web/montar.sh`: gera a versão de navegador em `exportado/pagina`.
