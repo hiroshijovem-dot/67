@@ -66,7 +66,7 @@ func adicionar(n: Node) -> void:
 func prender_mouse() -> void:
 	if Jogo.jogando and not Jogo.toque and DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-		_preso = true
+		_preso = false   # so conta como preso quando o navegador confirmar, ver _process
 
 
 func comecar(continua: bool) -> void:
@@ -142,7 +142,9 @@ func _process(dt: float) -> void:
 		return
 	if get_tree().paused:
 		return
-	if _preso and OS.has_feature("web") and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and Jogo.hud.tela == null and menu.modo == "":
+	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		_preso = true
+	elif _preso and OS.has_feature("web") and Jogo.hud.tela == null and menu.modo == "":
 		_preso = false
 		menu.pausar()
 		return

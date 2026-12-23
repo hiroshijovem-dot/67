@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Sol &amp; Asfalto</title>
+<meta name="claude:search" content="Sol & Asfalto, jogo 3D de mundo aberto feito na Godot que roda no navegador. O jogador anda a pé, dirige carros e motos, foge da polícia, compra ou assalta lojas e faz missões numa cidade praiana ensolarada e viva. Feito para computador, com teclado e mouse. Tela de carregamento com foto da orla e botão de jogar. Também: open world, sandbox, jogo de carro, estilo San Andreas, crime e ação.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Bungee&family=Barlow+Semi+Condensed:wght@500;700&display=swap');
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#0c2a30;color:#fff2d8;overflow:hidden;font:500 17px/1.45 'Barlow Semi Condensed','Arial Narrow',sans-serif;touch-action:none;-webkit-user-select:none;user-select:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;outline:0}
+#capa{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:space-between;gap:20px;padding:clamp(18px,4.5vw,56px);overflow:auto;touch-action:pan-y;
+ background:linear-gradient(90deg,#0c2a30f2 0,#0c2a30b8 38%,#0c2a3000 72%),url(capa.jpg) center/cover #0c2a30}
+h1{margin:0;font:400 clamp(44px,9vw,104px)/.92 Bungee,Impact,sans-serif;color:#ffc52e;text-shadow:0 5px 0 #0c2a30}
+h1 b{font-weight:400;display:block;color:#fff2d8}
+#capa p{margin:14px 0 0;max-width:34ch;font-size:19px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:3px 14px;margin:0;max-width:430px;font-size:16px}
+dt{font-weight:700;color:#ffc52e}dd{margin:0}
+button{font:400 20px/1 Bungee,Impact,sans-serif;border:0;min-height:54px;padding:0 28px;margin:0 10px 10px 0;cursor:pointer;color:#0c2a30;background:#ffc52e;transform:skewX(-7deg)}
+button.b{background:#fff2d8}button:hover{background:#ff5a36;color:#fff2d8}button:focus-visible{outline:4px solid #35c2b4;outline-offset:3px}
+#barra{height:14px;max-width:430px;background:#fff2d833;transform:skewX(-20deg);margin-bottom:8px}
+#barra i{display:block;height:100%;width:0;background:#ff5a36}
+#estado{min-height:1.5em;margin:0!important;max-width:60ch!important;font-size:16px!important}
+[hidden]{display:none!important}
+@media(max-height:560px){dl{display:none}h1{font-size:44px}}
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="-1">Seu navegador não mostra este jogo.</canvas>
+<main id="capa">
+ <div><h1>Sol &amp;<b>Asfalto</b></h1><p>Baía do Caju: uma cidade inteira que não quer ser vendida, e uma mecânica que não sabe ficar quieta.</p></div>
+ <dl id="teclas">
+  <dt>WASD e mouse</dt><dd>andar, dirigir e olhar</dd>
+  <dt>F</dt><dd>entrar e sair de carro ou moto</dd>
+  <dt>E</dt><dd>falar, comprar, segurar para arrombar</dd>
+  <dt>Botões do mouse</dt><dd>direito mira, esquerdo bate ou atira</dd>
+  <dt>Shift, Espaço</dt><dd>correr, pular ou freio de mão</dd>
+  <dt>M, T, R</dt><dd>mapa, celular e rádio</dd>
+ </dl>
+ <div>
+  <div id="carga"><div id="barra"><i></i></div></div>
+  <div id="ir" hidden><button id="cheia">Jogar em tela cheia</button><button id="janela" class="b">Jogar aqui</button></div>
+  <p id="estado" role="status">Carregando a cidade...</p>
+ </div>
+</main>
+<script src="sol.js"></script>
+<script>
+{
+// O motor passa do limite por arquivo da hospedagem, entao vem em partes e e remontado aqui.
+const PARTES = {"sol.wasm": ["motor-1.bin", "motor-2.bin"], "sol.pck": ["cidade.bin"]};
+const TOTAL = __TOTAL__, TAM = __TAM__;
+const $ = i => document.getElementById(i), baixado = {}, estado = $('estado');
+let soma = 0;
+const erro = t => { $('carga').hidden = true; $('ir').hidden = true; estado.textContent = t; };
+async function baixar(nome) {
+  const r = await fetch(nome);
+  if (!r.ok) throw new Error(nome + ': ' + r.status);
+  const l = r.body.getReader(), pedacos = [];
+  for (;;) {
+    const {done, value} = await l.read();
+    if (done) break;
+    pedacos.push(value);
+    soma += value.length;
+    document.querySelector('#barra i').style.width = Math.min(100, soma / TOTAL * 100) + '%';
+    estado.textContent = `Carregando a cidade: ${(soma / 1048576).toFixed(0)} de ${(TOTAL / 1048576).toFixed(0)} MB`;
+  }
+  return pedacos;
+}
+async function carregar() {
+  for (const [alvo, ps] of Object.entries(PARTES))
+    baixado[alvo] = new Blob((await Promise.all(ps.map(baixar))).flat(), {type: alvo.endsWith('wasm') ? 'application/wasm' : 'application/octet-stream'});
+  const original = window.fetch.bind(window);
+  window.fetch = (u, o) => {
+    const n = String(u.url || u).split('/').pop().split('?')[0];
+    return baixado[n] ? Promise.resolve(new Response(baixado[n], {headers: {'Content-Type': baixado[n].type}})) : original(u, o);
+  };
+}
+async function jogar(cheia) {
+  $('ir').hidden = true;
+  estado.textContent = 'Montando os prédios...';
+  if (cheia) try { await document.documentElement.requestFullscreen(); } catch (e) {}
+  try {
+    const motor = new Engine({args: [], canvas: $('canvas'), canvasResizePolicy: 2, executable: 'sol', mainPack: 'sol.pck', focusCanvas: true, fileSizes: TAM, gdextensionLibs: [],
+      ensureCrossOriginIsolationHeaders: false, emscriptenPoolSize: 8, godotPoolSize: 4, onPrintError: (...a) => console.warn(...a)});
+    await motor.startGame();
+    $('capa').hidden = true;
+    $('canvas').focus();
+  } catch (e) { console.error(e); erro('O jogo não conseguiu abrir neste navegador: ' + (e.message || e)); }
+}
+$('cheia').onclick = () => jogar(true);
+$('janela').onclick = () => jogar(false);
+if (matchMedia('(pointer: coarse)').matches) $('teclas').innerHTML = '<dt>Aviso</dt><dd>este jogo é feito para computador, com teclado e mouse</dd>';
+const falta = Engine.getMissingFeatures({threads: false});
+if (falta.length) erro('Este navegador não roda o jogo. Falta: ' + falta.join(', '));
+else carregar().then(() => { $('carga').hidden = true; $('ir').hidden = false; estado.textContent = 'Pronto. É a primeira versão jogável: se achar bug, manda print.'; },
+  e => { console.error(e); erro('A internet caiu no meio do caminho. Recarregue a página para tentar de novo.'); });
+}
+</script>
+</body>
+</html>

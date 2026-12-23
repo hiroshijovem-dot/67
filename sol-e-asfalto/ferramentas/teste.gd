@@ -586,3 +586,13 @@ func t_ia_policia() -> void:
 		if j.carro == null: break
 	confere(perto > n * 0.4, "viatura por perto em %d de %d s" % [perto, n])
 	j.movimento = Vector2.ZERO
+
+
+## Foto limpa da orla para a capa da versao de navegador.
+func t_capa() -> void:
+	await seg(2.0)
+	P.menu.visible = false
+	Jogo.hud.visible = false
+	Jogo.clima.hora = 17.4
+	await seg(1.0)
+	await foto("capa")
