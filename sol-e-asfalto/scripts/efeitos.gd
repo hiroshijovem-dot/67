@@ -160,6 +160,7 @@ func explosao(p: Vector3, raio: float, dano: float, origem: Node) -> void:
 		if d < raio * 1.25:
 			var f := 1.0 - d / (raio * 1.25)
 			ve.acordar()
+			ve.levantar(5.0 * f + 1.0)
 			ve.apply_impulse(((ve.global_position - p).normalized() + Vector3(0, 0.8, 0)) * ve.mass * 7.0 * f, Vector3(randf_range(-0.5, 0.5), 0.2, randf_range(-0.5, 0.5)))
 			ve.ferir(dano * (0.35 + f) * 1.5, origem)
 	for h: Humano in Jogo.pessoas.duplicate():

@@ -31,6 +31,8 @@ var lat_alvo := 0.0
 var lados: Array = [0.0, 3.2, -3.2]   # corredores que pode usar no percurso (metros para a esquerda)
 var aperto := 0.0            # ha quanto tempo esta bloqueado
 var _bloqueio: Veiculo
+var ignora: Veiculo          # carro que pode atravessar por uns segundos para desfazer um no
+var t_espera := 0.0
 var _pensa := 0.0
 var _vdes := 0.0
 
@@ -185,14 +187,20 @@ func _transito(dt: float) -> void:
 				vd = minf(vd, sqrt(maxf(0.0, 2.0 * 3.6 * (dist - 0.6))))
 			if not c.tem_semaforo(no_dest) and dist < 16.0:
 				vd = minf(vd, 6.0)
+			# so entra no cruzamento se der para sair dele
+			if dist < 5.0 and t_espera < 5.0 and _cruzamento_ocupado():
+				vd = 0.0
+				t_espera += 0.12
 		elif i > fim_faixa:
 			vd = minf(vd, 7.5)
+			t_espera = 0.0
 		_vdes = minf(vd, _livre_a_frente())
 		# impaciencia
 		if _vdes < 0.5:
 			paciencia += 0.12
 			if paciencia > 7.0 and rng.randf() < 0.02:
 				v.buzinar()
+			_desatar()
 		else:
 			paciencia = 0.0
 	_guiar(_vdes, dt)
@@ -203,11 +211,12 @@ func _transito(dt: float) -> void:
 ## Velocidade segura considerando carros e pedestres no caminho.
 func _livre_a_frente() -> float:
 	var melhor := 99.0
+	_bloqueio = null
 	var t := v.global_transform.affine_inverse()
 	var meio: float = v.d.w * 0.5
 	var curva := tan(v.ang_dir) / maxf(v.d.ent, 1.0) * 0.5
 	for o in Jogo.veiculos:
-		if o == v:
+		if o == v or o == ignora:
 			continue
 		var l := t * o.global_position
 		if l.z > 1.0 or l.z < -32.0 or absf(l.y) > 3.0:
@@ -219,7 +228,9 @@ func _livre_a_frente() -> float:
 			continue
 		var d: float = -l.z - v.d.l * 0.5 - lerpf(o.d.w, o.d.l, alinh) * 0.5 - 1.6
 		var vo := maxf(0.0, o.linear_velocity.dot(-v.global_basis.z))
-		melhor = minf(melhor, vo + maxf(0.0, d) * 0.75)
+		if vo + maxf(0.0, d) * 0.75 < melhor:
+			melhor = vo + maxf(0.0, d) * 0.75
+			_bloqueio = o
 		if d < 0.2 and vo < 1.0:
 			melhor = 0.0
 	if medo <= 0.0:
@@ -231,6 +242,57 @@ func _livre_a_frente() -> float:
 				continue
 			melhor = minf(melhor, maxf(0.0, -l.z - v.d.l * 0.5 - 2.0) * 0.7)
 	return melhor
+
+
+## Tem carro atravessado ou parado no meio do cruzamento a frente?
+func _cruzamento_ocupado() -> bool:
+	var c := Cidade.p3(Jogo.cidade.nos[no_dest])
+	var fr := v.frente()
+	for o in Jogo.veiculos:
+		if o == v or o.global_position.distance_squared_to(c) > 81.0:
+			continue
+		if o.linear_velocity.length() < 1.0 or absf(o.frente().dot(fr)) < 0.7:
+			return true
+	return false
+
+
+## Dois carros travados um no outro: um da re, o outro passa. Em ultimo caso passam raspando.
+func _desatar() -> void:
+	if not is_instance_valid(_bloqueio) or paciencia < 2.5:
+		return
+	var b := _bloqueio
+	var outro: Piloto = b.motorista if b.motorista is Piloto else null
+	var nos_dois := outro != null and outro._bloqueio == v
+	if paciencia > 2.5 and re <= 0.0 and rng.randf() < 0.12 and (nos_dois or b.linear_velocity.length() < 0.3 and b.global_position.distance_to(v.global_position) < 5.5):
+		if (outro == null or get_instance_id() < outro.get_instance_id()) and _livre_atras():
+			re = rng.randf_range(0.8, 1.5)
+	if paciencia > 9.0 and i > fim_faixa - 1 and outro != null and ignora == null:
+		_atravessar(b, 5.0)
+
+
+func _livre_atras() -> bool:
+	var t := v.global_transform.affine_inverse()
+	for o in Jogo.veiculos:
+		if o == v:
+			continue
+		var l := t * o.global_position
+		if l.z > 0.0 and l.z < 8.5 and absf(l.x) < 2.2:
+			return false
+	return true
+
+
+func _atravessar(o: Veiculo, s: float) -> void:
+	ignora = o
+	v.add_collision_exception_with(o)
+	paciencia = 0.0
+	var a := v.get_instance_id()
+	var b := o.get_instance_id()
+	var eu := get_instance_id()
+	v.get_tree().create_timer(s, false).timeout.connect(func() -> void:
+		if is_instance_id_valid(eu):
+			(instance_from_id(eu) as Piloto).ignora = null
+		if is_instance_id_valid(a) and is_instance_id_valid(b):
+			(instance_from_id(a) as Veiculo).remove_collision_exception_with(instance_from_id(b)))
 
 
 func definir_rota(r: PackedVector3Array, vel: float, circ := false) -> void:

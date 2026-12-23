@@ -33,6 +33,7 @@ var mat := ShaderMaterial.new()
 var cor := Color.WHITE
 var condutor: Pessoa               # boneco visivel (so moto)
 var v_ant := Vector3.ZERO
+var _vy := 0.0                      # velocidade vertical do quadro anterior
 var capotado := 0.0
 var parado := 0.0
 var na_agua := 0.0
@@ -173,7 +174,7 @@ func _physics_process(dt: float) -> void:
 	var b := global_basis
 	var up := b.y
 	var fr := -b.z
-	var v := linear_velocity
+	var v := _sem_catapulta(linear_velocity)
 	vf = v.dot(fr)
 	var va := absf(vf)
 	if motorista == null or destruido:
@@ -229,9 +230,11 @@ func _physics_process(dt: float) -> void:
 		var vp := v + angular_velocity.cross(braco - b * center_of_mass)
 		var vn: float = vp.dot(h.normal)
 		var N := maxf(0.0, k * x - c * vn)
-		if x > CURSO:
-			N += (x - CURSO) * k * 6.0
-		N = minf(N, mr * _g * 7.0)
+		if x > CURSO and vn < 0.0:
+			N += (x - CURSO) * k * 6.0      # batente: segura a pancada, mas nao devolve o tranco
+		elif vn > 1.0:
+			N *= 0.5
+		N = minf(N, mr * _g * 6.0)
 		var dw := fr
 		if r.frente:
 			dw = fr.rotated(up, -ang_dir)
@@ -280,6 +283,23 @@ func _physics_process(dt: float) -> void:
 		_desvirar(dt, up)
 	_impacto(dt, v)
 	_estado(dt)
+
+
+## Batida amassa, empurra e gira, mas nao catapulta. Rampa sobe aos poucos; pancada sobe de uma vez.
+func _sem_catapulta(v: Vector3) -> Vector3:
+	var teto := maxf(_vy + 1.8, 2.0) if no_chao > 0 else maxf(_vy + 0.25, 2.6)
+	if v.y > teto:
+		v.y = teto
+		linear_velocity = v
+	if angular_velocity.length_squared() > 30.0:
+		angular_velocity = angular_velocity.limit_length(5.5)
+	_vy = v.y
+	return v
+
+
+## Explosao pode levantar o carro, com limite.
+func levantar(vy: float) -> void:
+	_vy = maxf(_vy, minf(vy, 7.5))
 
 
 func _equilibrar(dt: float, b: Basis) -> void:
@@ -402,7 +422,8 @@ func explodir() -> void:
 	cor = Color(0.05, 0.045, 0.04)
 	_pintar()
 	sirene = false
-	apply_central_impulse(Vector3(randf_range(-1, 1), 7.5, randf_range(-1, 1)) * mass)
+	levantar(6.5)
+	apply_central_impulse(Vector3(randf_range(-1, 1), 6.5, randf_range(-1, 1)) * mass)
 	apply_torque_impulse(Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)) * mass * 2.0)
 	var p := global_position + Vector3(0, 0.6, 0)
 	if motorista is Jogador:

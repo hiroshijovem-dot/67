@@ -710,3 +710,289 @@ func t_giro0() -> void: await _giro(0)
 func t_giro1() -> void: await _giro(1)
 func t_giro2() -> void: await _giro(2)
 func t_giro3() -> void: await _giro(3)
+
+
+## Compara o que se ve com o que se bate: malha visual numa camada propria contra a colisao do jogo.
+func t_colisao() -> void:
+	Jogo.transito.ligado = false
+	await seg(0.3)
+	var V := 1 << 20
+	for f in Jogo.mundo.get_children():
+		var lista := []
+		if f is MeshInstance3D and f.name != "mar" and f.name != "fios":
+			lista.append([f.mesh, Transform3D.IDENTITY])
+		elif f is MultiMeshInstance3D and not (f.name.begins_with("mancha") or f.name.begins_with("lente")):
+			for i in f.multimesh.instance_count:
+				lista.append([f.multimesh.mesh, f.multimesh.get_instance_transform(i)])
+		if lista.is_empty(): continue
+		var b := StaticBody3D.new()
+		b.collision_layer = V
+		b.collision_mask = 0
+		b.set_meta("nome", String(f.name))
+		var formas := {}
+		for it: Array in lista:
+			if not formas.has(it[0]):
+				formas[it[0]] = (it[0] as Mesh).create_trimesh_shape()
+				(formas[it[0]] as ConcavePolygonShape3D).backface_collision = true
+			var cs := CollisionShape3D.new()
+			cs.shape = formas[it[0]]
+			cs.transform = it[1]
+			b.add_child(cs)
+		add_child(b)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var esp: PhysicsDirectSpaceState3D = P.get_world_3d().direct_space_state
+	var fura := {}
+	var invis := {}
+	var l := Cidade.limite().grow(28.0)
+	var y := l.position.y
+	while y < l.end.y + 30.0:
+		var x := l.position.x
+		while x < l.end.x:
+			var w := Cidade.warp(Vector2(x, y))
+			var ch := esp.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(w.x, 120, w.y), Vector3(w.x, -20, w.y), 1))
+			var base: float = Jogo.cidade.piso(w)
+			if not ch.is_empty() and absf(ch.position.y - base) < 0.5:
+				var o := Vector3(w.x, ch.position.y + 0.75, w.y)
+				for k in 8:
+					var d := Vector3(cos(k * TAU / 8.0 + 0.1), 0, sin(k * TAU / 8.0 + 0.1)) * 3.2
+					var a := esp.intersect_ray(PhysicsRayQueryParameters3D.create(o, o + d, 1))
+					var b := esp.intersect_ray(PhysicsRayQueryParameters3D.create(o, o + d, V))
+					var da: float = 9.0 if a.is_empty() else o.distance_to(a.position)
+					var db: float = 9.0 if b.is_empty() else o.distance_to(b.position)
+					if absf(da - db) < 0.45: continue
+					var h: Dictionary = b if db < da else a
+					var q := Jogo.cidade.quarteirao_em(Vector2(h.position.x, h.position.z))
+					var nome: String = (b.collider.get_meta("nome") as String).get_slice("_", 0) if db < da else String(a.collider.name)
+					if nome.begins_with("q"): nome = "predio"
+					var ch2: String = nome + "/" + q.get("tipo", "fora")
+					if da <= db:
+						var cf := (a.collider as CollisionObject3D).shape_owner_get_owner((a.collider as CollisionObject3D).shape_find_owner(a.shape)) as CollisionShape3D
+						ch2 += " " + (cf.shape.get_class().left(8) + " " + str((cf.shape as BoxShape3D).size.snappedf(0.1)) if cf.shape is BoxShape3D else cf.shape.get_class())
+						if cf.shape is BoxShape3D: ch2 = nome + "/" + q.get("tipo", "fora") + " caixa"
+					var alvo := fura if db < da else invis
+					if not alvo.has(ch2): alvo[ch2] = {}
+					alvo[ch2][Vector3i((h.position / 1.5).round() * 1.5)] = snappedf(minf(da, db), 0.1)
+			x += 2.7
+		y += 2.7
+	for r: Array in [["ATRAVESSA", fura], ["INVISIVEL", invis]]:
+		var ks: Array = r[1].keys()
+		ks.sort_custom(func(a: String, b: String) -> bool: return r[1][a].size() > r[1][b].size())
+		for k: String in ks:
+			print("  %s %s = %d %s" % [r[0], k, r[1][k].size(), r[1][k].keys().slice(0, 4)])
+
+
+func t_agua() -> void:
+	P.menu.visible = false
+	Jogo.hud.visible = false
+	P.set_process(false)
+	Jogo.clima.hora = 11.0
+	var cam := Camera3D.new()
+	cam.fov = 68.0
+	cam.far = 1700.0
+	add_child(cam)
+	var l := Cidade.limite()
+	var vs := [[Vector2(-60, l.end.y + 30), 6.0, Vector2(-20, l.end.y + 70), -1.0], [Vector2(100, l.end.y + 44), 1.6, Vector2(140, l.end.y + 60), 0.0],
+		[Vector2(l.position.x - 20, 100), 8.0, Vector2(l.position.x - 60, 130), 0.0], [Vector2(l.end.x + 15, -40), 6.0, Vector2(l.end.x + 50, -10), -1.0],
+		[Vector2(l.end.x + 10, l.end.y + 10), 12.0, Vector2(l.end.x + 50, l.end.y + 60), -1.0], [Vector2(l.position.x - 10, l.end.y + 10), 14.0, Vector2(l.position.x - 60, l.end.y + 60), -1.0],
+		[Vector2(l.end.x + 20, l.position.y - 5), 14.0, Vector2(l.end.x + 60, l.position.y - 60), -1.0], [Vector2(l.position.x - 15, l.position.y - 5), 20.0, Vector2(l.position.x - 70, l.position.y - 70), 0.0],
+		[Vector2(100, 60), 120.0, Vector2(100, 420), 0.0]]
+	for k in vs.size():
+		var a := Cidade.warp(vs[k][0])
+		var b := Cidade.warp(vs[k][2])
+		cam.look_at_from_position(Vector3(a.x, vs[k][1], a.y), Vector3(b.x, vs[k][3], b.y), Vector3.UP)
+		cam.current = true
+		await seg(0.15)
+		cam.current = true
+		await foto("agua%d" % k)
+	print("  ok fotos")
+
+
+## Carros dirigidos feito doidos: acusa quem e arremessado e no que encostou.
+func t_voador() -> void:
+	await iniciar()
+	Jogo.transito.ligado = false
+	Jogo.vida.set_physics_process(false)
+	await seg(0.3)
+	var rg := RandomNumberGenerator.new()
+	rg.seed = 5
+	var l := Cidade.limite()
+	var cs := []
+	for k in 24:
+		var uv: Vector2
+		if k < 12:
+			uv = Vector2(-380.0 + k * 66.0, l.end.y + rg.randf_range(12.0, 40.0))
+		else:
+			uv = Vector2(rg.randf_range(l.position.x + 20, l.end.x - 20), rg.randf_range(l.position.y + 20, l.end.y - 20))
+			var q := Jogo.cidade.faixa_sorteada(Cidade.p3(uv), 0.0, 120.0, rg)
+			if not q.is_empty(): uv = Cidade.unwarp(Vector2(q.pts[q.i].x, q.pts[q.i].z))
+		var w := Cidade.warp(uv)
+		var p := Vector3(w.x, Jogo.cidade.piso(w) + 0.5, w.y)
+		var v := Jogo.transito.nascer(["taxi", "vereda", "mandacaru", "mutuca", "jangada", "caminhao"][k % 6], p, p + Vector3(rg.randf_range(-1, 1), 0, rg.randf_range(-1, 1)))
+		v.missao = true
+		v.contact_monitor = true
+		v.max_contacts_reported = 6
+		var pi := Piloto.assumir(v, "manual")
+		cs.append({"v": v, "pi": pi, "vy": 0.0, "t": 0.0, "a": 1.0, "s": 0.0, "max": 0.0, "voou": 0})
+	var ev := []
+	for f in 60 * (30 if not OS.has_environment("CURTO") else 4):
+		await get_tree().physics_frame
+		for c: Dictionary in cs:
+			var v: Veiculo = c.v
+			if not is_instance_valid(v): continue
+			v.vida = 1000.0
+			v.destruido = false
+			c.t -= 1.0 / 60.0
+			if c.t <= 0.0:
+				c.t = rg.randf_range(0.6, 3.0)
+				c.a = 1.0 if rg.randf() < 0.8 else -1.0
+				c.s = rg.randf_range(-1.0, 1.0) * float(rg.randf() < 0.6)
+			v.acel = c.a
+			v.vira = c.s
+			v.freio_mao = false
+			var g := v.global_position
+			var piso: float = Jogo.cidade.piso(Vector2(g.x, g.z))
+			var dv: float = v.linear_velocity.y - c.vy
+			c.vy = v.linear_velocity.y
+			c.max = maxf(c.max, g.y - piso)
+			if (dv > 3.5 or (g.y - piso > 5.0 and c.voou == 0)) and ev.size() < 60:
+				c.voou = 1
+				var em := []
+				for o in v.get_colliding_bodies(): em.append(o.name if not o is Veiculo else "carro " + o.tipo)
+				var x := []
+				for r in v.rodas: x.append(snappedf(r.x, 0.01) if r.chao else -1)
+				ev.append([v.tipo, "dv", snappedf(dv, 0.1), "alt", snappedf(g.y - piso, 0.1), Vector3i(g), "bate", em, "rodas", x, "vel", int(v.linear_velocity.length())])
+			if g.y - piso < 1.0: c.voou = 0
+			if g.y < -8.0 or v.na_agua > 1.0:
+				var w := Cidade.warp(Vector2(rg.randf_range(-380, 380), l.end.y + 14.0))
+				v.global_position = Vector3(w.x, Jogo.cidade.piso(w) + 0.6, w.y)
+				v.linear_velocity = Vector3.ZERO
+				v.na_agua = 0.0
+				c.vy = 0.0
+	for e: Array in ev: print("  ", e)
+	for c: Dictionary in cs.slice(0, 6): print('  diag ', is_instance_valid(c.v), ' ', c.v.global_position if is_instance_valid(c.v) else 0, ' ', c.v.freeze, ' acel ', c.v.acel, ' vel ', c.v.linear_velocity, ' chao ', c.v.no_chao, ' agua ', c.v.na_agua, ' pausa ', get_tree().paused)
+	print("  altura maxima: ", cs.map(func(c: Dictionary) -> float: return snappedf(c.max, 0.1)))
+
+
+## Batidas de verdade: carros a toda contra outros carros, coqueiros, guarda-sois e explosoes na orla.
+func t_batidas() -> void:
+	await iniciar()
+	Jogo.transito.ligado = false
+	await seg(0.2)
+	var rg := RandomNumberGenerator.new()
+	rg.seed = 9
+	var l := Cidade.limite()
+	var res := []
+	for rod in 5:
+		var cs := []
+		for k in 16:
+			var u := -360.0 + (k / 2) * 95.0
+			var zz: float = l.end.y + (5.0 if rod % 2 == 0 else 22.0)
+			var a := Cidade.warp(Vector2(u + (0.0 if k % 2 == 0 else 38.0), zz))
+			var b := Cidade.warp(Vector2(u + 19.0, zz + rg.randf_range(-0.8, 0.8)))
+			var p := Vector3(a.x, Jogo.cidade.piso(a) + 0.3, a.y)
+			var v := Jogo.transito.nascer(["taxi", "caminhao", "vereda", "mutuca", "mandacaru", "carcara"][(k + rod) % 6], p, Vector3(b.x, p.y, b.y))
+			v.missao = true
+			v.contact_monitor = true
+			v.max_contacts_reported = 6
+			Piloto.assumir(v, "manual")
+			v.linear_velocity = v.frente() * 26.0
+			if rod >= 3: v.vida = 30.0
+			cs.append({"v": v, "vy": 0.0, "max": 0.0, "ev": []})
+		for f in 60 * 6:
+			await get_tree().physics_frame
+			for c: Dictionary in cs:
+				var v: Veiculo = c.v
+				if not is_instance_valid(v): continue
+				v.acel = 1.0
+				var g := v.global_position
+				c.max = maxf(c.max, g.y - Jogo.cidade.piso(Vector2(g.x, g.z)))
+				var dv: Vector3 = v.linear_velocity - c.get("ant", v.linear_velocity)
+				c.ant = v.linear_velocity
+				if dv.y > 4.0 or v.linear_velocity.length() > 45.0:
+					var em := []
+					for o in v.get_colliding_bodies(): em.append(str(o.name).left(16) if not o is Veiculo else "carro " + o.tipo)
+					if c.ev.size() < 3: c.ev.append([snappedf(dv.y, 0.1), int(v.linear_velocity.length()), em, v.destruido])
+		for c: Dictionary in cs:
+			if c.max > 3.0: res.append([rod, c.v.tipo if is_instance_valid(c.v) else "?", "alt %.1f" % c.max, c.ev])
+			if is_instance_valid(c.v): c.v.queue_free()
+		await seg(0.2)
+	for r: Array in res: print("  ", r)
+	confere(res.is_empty(), "%d carros arremessados acima de 3 m" % res.size())
+
+
+## Batidas em alta velocidade contra coqueiro, quiosque, meio-fio e caminhao. SEM=semente.
+func t_pancada() -> void:
+	await iniciar()
+	Jogo.transito.ligado = false
+	await seg(0.2)
+	var rg := RandomNumberGenerator.new()
+	rg.seed = int(OS.get_environment("SEM")) if OS.has_environment("SEM") else 1
+	var l := Cidade.limite()
+	var piores := []
+	for rod in 6:
+		var cs := []
+		for k in 20:
+			var u := rg.randf_range(-380.0, 380.0)
+			var z: float = [l.end.y - 14.0, l.end.y - 5.0, l.end.y + 5.0, l.end.y + 12.0][rg.randi() % 4]
+			var a := Cidade.warp(Vector2(u, z))
+			var b := Cidade.warp(Vector2(u + (30.0 if rg.randf() < 0.5 else -30.0), z + rg.randf_range(-12.0, 12.0)))
+			var p := Vector3(a.x, Jogo.cidade.piso(a) + 0.3, a.y)
+			var livre := true
+			for o in Jogo.veiculos:
+				if o.global_position.distance_to(p) < 6.0: livre = false
+			if not livre or not _bate(p + Vector3(0, 1.4, 0), p + Vector3(0, 1.4, 0) + (Vector3(b.x, p.y, b.y) - p).normalized() * 5.0).is_empty(): continue
+			var v := Jogo.transito.nascer(["taxi", "caminhao", "vereda", "taxi", "mandacaru", "carcara"][k % 6], p, Vector3(b.x, p.y, b.y))
+			v.missao = true
+			v.contact_monitor = true
+			v.max_contacts_reported = 6
+			Piloto.assumir(v, "manual")
+			v.linear_velocity = v.frente() * rg.randf_range(30.0, 46.0)
+			cs.append({"v": v, "max": 0.0, "ev": [], "tipo": v.tipo, "ini": p, "s": rg.randf_range(-0.3, 0.3)})
+		for f in 60 * 5:
+			await get_tree().physics_frame
+			for c: Dictionary in cs:
+				var v: Veiculo = c.v
+				if not is_instance_valid(v): continue
+				v.acel = 1.0
+				v.vira = c.s
+				var g := v.global_position
+				c.max = maxf(c.max, g.y - maxf(Cidade.MAR, Jogo.cidade.piso(Vector2(g.x, g.z))))
+				var dv: Vector3 = v.linear_velocity - c.get("ant", v.linear_velocity)
+				c.ant = v.linear_velocity
+				if dv.y > 3.0 and c.ev.size() < 4:
+					var em := []
+					for o in v.get_colliding_bodies(): em.append(str(o.name).left(16) if not o is Veiculo else "carro " + o.tipo)
+					c.ev.append(["dvy %.1f v %d chao %d" % [dv.y, int(v.linear_velocity.length()), v.no_chao], em, Vector3i(g)])
+		for c: Dictionary in cs:
+			piores.append([snappedf(c.max, 0.1), c.tipo, c.ev])
+			if is_instance_valid(c.v): c.v.queue_free()
+		await seg(0.2)
+	piores.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
+	for r: Array in piores.slice(0, 5): print("  ", r)
+	confere(piores[0][0] < 3.5, "carro mais alto: %.1f m de %d carros" % [piores[0][0], piores.size()])
+
+
+func t_rampa() -> void:
+	await iniciar()
+	Jogo.transito.ligado = false
+	var rs: Array = Jogo.mundo.rampas
+	for q in 2:
+		var t: Transform3D = rs[q % rs.size()]
+		var p: Vector3 = t * Vector3(0, 0, 22)
+		p.y = Jogo.cidade.piso(Vector2(p.x, p.z)) + 0.3
+		var v := Jogo.transito.nascer(["vereda", "carcara"][q], p, p - t.basis.z)
+		v.missao = true
+		Piloto.assumir(v, "manual")
+		v.linear_velocity = v.frente() * 24.0
+		var alto := 0.0
+		var ar := 0.0
+		var ini := v.global_position
+		for f in 60 * 4:
+			await get_tree().physics_frame
+			v.acel = 1.0 if v.no_chao > 0 else 0.0
+			alto = maxf(alto, v.global_position.y - t.origin.y)
+			ar = maxf(ar, v.tempo_ar)
+		confere(alto > 3.0 and ar > 0.5, "rampa %d: subiu %.1f m, %.1f s no ar, andou %.0f m" % [q, alto, ar, ini.distance_to(v.global_position)])
+		v.queue_free()
+		await seg(0.1)

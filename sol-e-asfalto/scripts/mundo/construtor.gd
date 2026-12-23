@@ -51,6 +51,10 @@ var vagas: Array = []      # vagas de estacionamento {pos, yaw}
 var forma_tronco := CylinderShape3D.new()
 var rampas: Array = []
 var lojas: Array[Dictionary] = []
+var predios: Array[Dictionary] = []   # todo predio em que da para entrar: ver _predio e interior.gd
+var corpo_chao: StaticBody3D
+var corpos_volume: Array[StaticBody3D] = []   # volumes de cima do predio atual (abrem para o apartamento)
+var separa := false
 
 ## Quarteiroes que ganham loja de verdade (da para entrar). (i, j): [tipo, nome]
 const LOJAS := {
@@ -78,7 +82,7 @@ func construir(cid: Cidade) -> void:
 	mat_chao = _mat("res://shaders/chao.gdshader")
 	mat_agua = _mat("res://shaders/agua.gdshader")
 	mat_clarao = _mat("res://shaders/clarao.gdshader")
-	forma_tronco.radius = 0.28
+	forma_tronco.radius = 0.24
 	forma_tronco.height = 5.0
 	corpo = StaticBody3D.new()
 	corpo.collision_layer = 1
@@ -410,9 +414,97 @@ func _finalizar_chao() -> void:
 	b.collision_mask = 0
 	b.add_child(cs)
 	add_child(b)
+	corpo_chao = b
 
 
 # ------------------------------------------------------------------ pecas
+
+## Altura do chao (em coordenadas do lote) embaixo de um ponto do lote.
+func _solo(t: Transform3D, p: Vector3) -> float:
+	var w := t * p
+	return Cidade.altura(Vector2(w.x, w.z)) + Cidade.MEIO_FIO - t.origin.y
+
+
+## Poe o lote na altura exata da soleira da porta.
+func _nivelar(t: Transform3D, px: float, zf: float) -> Transform3D:
+	t.origin.y += _solo(t, Vector3(px, 0, zf + 0.5))
+	return t
+
+
+## Registra um predio com porta: corpo solido proprio (some quando o interior aparece), folha da
+## porta, batente e lampada. Devolve o vao que a parede da frente precisa deixar aberto.
+func _predio(tipo: String, t: Transform3D, p: Vector3, tam: Vector3, cor: Color, px: float, pl: float, ph: float, extra := {}) -> Rect2:
+	var c := StaticBody3D.new()
+	c.collision_layer = 1
+	c.collision_mask = 0
+	c.name = "predio%d" % predios.size()
+	var b := BoxShape3D.new()
+	b.size = tam + Vector3(0, 6, 0)
+	var cs := CollisionShape3D.new()
+	cs.shape = b
+	cs.position = p + Vector3(0, tam.y * 0.5 - 3.0, 0)
+	c.add_child(cs)
+	add_child(c)
+	c.transform = t
+	var zf := p.z + tam.z * 0.5
+	var d := {"id": predios.size(), "tipo": tipo, "t": t, "p": p, "tam": tam, "cor": cor, "px": px, "pl": pl, "ph": ph, "zf": zf, "corpo": c,
+		"frente": t * Vector3(px, 0.1, zf + 1.1), "soleira": t * Vector3(px, 0.1, zf - 0.9), "folhas": []}
+	d.merge(extra)
+	predios.append(d)
+	var folha: String = {"galpao": "portao", "torre": "porta_vidro", "orla": "porta_vidro", "sobrado": "porta_vidro", "boteco": "porta_vidro"}.get(tipo, "porta")
+	var cf := CORES_MORRO[absi(hash(d.id * 31)) % CORES_MORRO.size()].darkened(0.25) if tipo in ["casa", "barraco"] else Color.WHITE
+	if tipo == "igreja": cf = Color(0.12, 0.34, 0.36)
+	_inst(folha, t * Transform3D(Basis.from_scale(Vector3(pl, ph, 1)), Vector3(px, p.y, zf - 0.05)), cf)
+	instancias[folha][-1]["predio"] = d.id
+	_inst("fundo", t * Transform3D(Basis.from_scale(Vector3(pl, ph, 1)), Vector3(px, p.y, zf - 0.35)), cor)
+	instancias["fundo"][-1]["predio"] = d.id
+	# batente e luz da porta
+	sol.xf = t
+	var cb := cor.lightened(0.45)
+	for s: float in [-1.0, 1.0]:
+		sol.caixa(Vector3(px + s * (pl * 0.5 + 0.08), p.y - 0.4, zf), Vector3(0.18, ph + 0.4, 0.3), cb)
+	sol.caixa(Vector3(px, p.y + ph, zf), Vector3(pl + 0.34, 0.2, 0.34), cb, 7)
+	if tipo != "igreja":
+		sol.caixa(Vector3(px, p.y + ph + 0.24, zf + 0.12), Vector3(minf(0.5, pl * 0.3), 0.14, 0.16), Color(1.0, 0.86, 0.55, 0.0), 7)
+	# degrau que emenda a soleira com a calcada inclinada
+	sol.caixa(Vector3(px, p.y - 0.8, zf + 0.35), Vector3(pl + 0.3, 0.83, 0.75), CONCRETO)
+	sol.xf = Transform3D.IDENTITY
+	return Rect2(px - pl * 0.5, p.y, pl, ph)
+
+
+const RAMOS := {
+	"lanchonete": ["LANCHONETE", "PASTELARIA", "CANTINA"], "barbearia": ["BARBEARIA", "SALÃO DA NENA"], "academia": ["ACADEMIA", "FERRO & SUOR"],
+	"lanhouse": ["LAN HOUSE", "CYBER CAJU"], "escritorio": ["CONTÁBIL", "CARTÓRIO", "DESPACHANTE"], "sebo": ["SEBO", "LIVRARIA"], "lavanderia": ["LAVANDERIA", "LAVA E SECA"],
+}
+
+
+func _baia_porta(w: float) -> float:
+	var n := maxi(1, roundi(w / BAIA[6].x))
+	return -w * 0.5 + w / n * (n / 2 + 0.5)
+
+
+## Guarda no predio o andar de cima (apartamento ou escritorio) e a laje.
+func _alto(t: Transform3D, y: float, z: float, tam: Vector3, topo: Vector3, extra := {}) -> void:
+	var d: Dictionary = predios[-1]
+	d["andar"] = {"y": y, "zf": z + tam.z * 0.5, "w": tam.x, "h": tam.y, "corpo": corpos_volume[0] if not corpos_volume.is_empty() else null}
+	d["topo"] = t * topo
+	d.merge(extra)
+	corpos_volume.clear()
+	separa = false
+
+
+## Muro que acompanha o terreno. Vai de a ate b, reto em x ou em z.
+func _muro(t: Transform3D, a: Vector3, b: Vector3, h: float, cor: Color) -> void:
+	var comp := a.distance_to(b)
+	var qt := maxi(1, ceili(comp / 2.4))
+	for k in qt:
+		var c := a.lerp(b, (k + 0.5) / qt)
+		c.y = _solo(t, c) - 1.2
+		var tam := Vector3(comp / qt + 0.02, h + 1.2, 0.2) if absf(b.x - a.x) > absf(b.z - a.z) else Vector3(0.2, h + 1.2, comp / qt + 0.02)
+		sol.xf = t
+		sol.caixa(c, tam, cor)
+		sol.xf = Transform3D.IDENTITY
+		_colide(t, c, tam)
 
 func _colide(t: Transform3D, p: Vector3, tam: Vector3) -> void:
 	var b := BoxShape3D.new()
@@ -420,6 +512,7 @@ func _colide(t: Transform3D, p: Vector3, tam: Vector3) -> void:
 	var cs := CollisionShape3D.new()
 	cs.shape = b
 	cs.transform = t * Transform3D(Basis.IDENTITY, p + Vector3(0, tam.y * 0.5, 0))
+	cs.set_meta("tam", tam)
 	corpo.add_child(cs)
 
 
@@ -433,7 +526,7 @@ func _pegada(t: Transform3D, p: Vector3, tam: Vector3, cor: Color, alt: float, b
 
 
 ## Quatro paredes com janelas alinhadas. p = centro da base.
-func _paredes(t: Transform3D, p: Vector3, tam: Vector3, estilo: int, cor: Color, sem: float, y_andar := 0) -> void:
+func _paredes(t: Transform3D, p: Vector3, tam: Vector3, estilo: int, cor: Color, sem: float, y_andar := 0, vao := Rect2()) -> void:
 	var b := BAIA[estilo]
 	var nx := float(maxi(1, roundi(tam.x / b.x)))
 	var nz := float(maxi(1, roundi(tam.z / b.x)))
@@ -450,14 +543,23 @@ func _paredes(t: Transform3D, p: Vector3, tam: Vector3, estilo: int, cor: Color,
 		var d: Vector3 = c[(k + 1) % 4]
 		var q := nx if k % 2 == 0 else nz
 		var o := k * 40.0
+		if k == 0 and vao.size.x > 0.0:
+			for r: Array in [[a.x, vao.position.x, y0, y1], [vao.end.x, d.x, y0, y1], [vao.position.x, vao.end.x, vao.end.y, y1]]:
+				var u0: float = o + q * (r[0] - a.x) / tam.x
+				var u1: float = o + q * (r[1] - a.x) / tam.x
+				var v0: float = a0 + ny * (r[2] - y0) / tam.y
+				var v1: float = a0 + ny * (r[3] - y0) / tam.y
+				fach.quad_uv(Vector3(r[0], r[2], a.z), Vector3(r[1], r[2], a.z), Vector3(r[1], r[3], a.z), Vector3(r[0], r[3], a.z), cor,
+					Vector2(u0, v0), Vector2(u1, v0), Vector2(u1, v1), Vector2(u0, v1), Vector2(sem, estilo))
+			continue
 		fach.quad_uv(a, d, Vector3(d.x, y1, d.z), Vector3(a.x, y1, a.z), cor,
 			Vector2(o, a0), Vector2(o + q, a0), Vector2(o + q, a0 + ny), Vector2(o, a0 + ny), Vector2(sem, estilo))
 	fach.xf = Transform3D.IDENTITY
 
 
 ## Volume completo: paredes + laje + platibanda + colisao.
-func _volume(t: Transform3D, p: Vector3, tam: Vector3, estilo: int, cor: Color, topo := Color(0.5, 0.48, 0.45), beiral := 0.7) -> void:
-	_paredes(t, p, tam, estilo, cor, rng.randf() * 50.0)
+func _volume(t: Transform3D, p: Vector3, tam: Vector3, estilo: int, cor: Color, topo := Color(0.5, 0.48, 0.45), beiral := 0.7, vao := Rect2()) -> void:
+	_paredes(t, p, tam, estilo, cor, rng.randf() * 50.0, 0, vao)
 	sol.xf = t
 	var y := p.y + tam.y
 	sol.caixa(Vector3(p.x, y - 0.02, p.z), Vector3(tam.x, 0.02, tam.z), topo, 2)
@@ -469,7 +571,22 @@ func _volume(t: Transform3D, p: Vector3, tam: Vector3, estilo: int, cor: Color, 
 		sol.caixa(Vector3(p.x + tam.x * 0.5 - e * 0.5 + 0.06, y, p.z), Vector3(e, beiral, tam.z), cb)
 		sol.caixa(Vector3(p.x - tam.x * 0.5 + e * 0.5 - 0.06, y, p.z), Vector3(e, beiral, tam.z), cb)
 	sol.xf = Transform3D.IDENTITY
-	_colide(t, p, tam)
+	if vao.size.x > 0.0:
+		return
+	if separa:
+		var c := StaticBody3D.new()
+		c.collision_mask = 0
+		var b := BoxShape3D.new()
+		b.size = tam
+		var cs := CollisionShape3D.new()
+		cs.shape = b
+		cs.position = p + Vector3(0, tam.y * 0.5, 0)
+		c.add_child(cs)
+		add_child(c)
+		c.transform = t
+		corpos_volume.append(c)
+	else:
+		_colide(t, p, tam)
 
 
 func _caixa_dagua(t: Transform3D, p: Vector3) -> void:
@@ -478,13 +595,18 @@ func _caixa_dagua(t: Transform3D, p: Vector3) -> void:
 	sol.cilindro(p + Vector3(0, 0.35, 0), 0.6, 0.78, 1.0, 10, Color(0.12, 0.36, 0.66))
 	sol.cilindro(p + Vector3(0, 1.35, 0), 0.84, 0.5, 0.25, 10, Color(0.16, 0.42, 0.72))
 	sol.xf = Transform3D.IDENTITY
+	_colide(t, p, Vector3(1.4, 1.5, 1.4))
 
 
 func _tralha_telhado(t: Transform3D, p: Vector3, tam: Vector3) -> void:
 	sol.xf = t
 	for _k in rng.randi_range(2, 5):
 		var q := p + Vector3(rng.randf_range(-0.34, 0.34) * tam.x, 0, rng.randf_range(-0.34, 0.34) * tam.z)
-		sol.caixa(q, Vector3(rng.randf_range(1.2, 2.6), rng.randf_range(0.8, 1.6), rng.randf_range(1.2, 2.2)), Color(0.66, 0.66, 0.64))
+		var tt := Vector3(rng.randf_range(1.2, 2.6), rng.randf_range(0.8, 1.6), rng.randf_range(1.2, 2.2))
+		if Vector2(q.x - p.x - tam.x * 0.32, q.z - p.z - tam.z * 0.3).length() < 3.0:
+			continue
+		sol.caixa(q, tt, Color(0.66, 0.66, 0.64))
+		_colide(t, q, tt)
 	sol.xf = Transform3D.IDENTITY
 	if rng.randf() < 0.6:
 		_caixa_dagua(t, p + Vector3(tam.x * 0.25, 0, -tam.z * 0.25))
@@ -601,13 +723,28 @@ func _lotes(q: Dictionary, larg_min: float, larg_max: float, fileiras := 2, folg
 			var reservado: bool = LOJAS.has(Vector2i(q.i, q.j)) and not norte and f == fileiras - 1 and k == mini(1, qt - 1)
 			var yaw := giro_x(c) + (PI if norte else 0.0)
 			var frente := c + Vector2(0, (-0.5 if norte else 0.5) * d)
+			# a rua lateral e curva: encolhe o lote da ponta ate nenhum canto sair do quarteirao
+			var lw := w
+			var lim := (q.r as Rect2).grow(-Cidade.CALCADA + 0.3)
+			for _n in 14:
+				var w0 := Cidade.warp(c)
+				var ac := false
+				for sx: float in [-1.0, 1.0]:
+					for sz: float in [-1.0, 1.0]:
+						var cc := Cidade.unwarp(w0 + Vector2(sx * (lw - folga) * 0.5, sz * d * 0.5).rotated(-giro_x(c)))
+						if cc.x < lim.position.x or cc.x > lim.end.x:
+							lw -= 0.35
+							c.x += 0.175 if cc.x < lim.position.x else -0.175
+							ac = true
+				if not ac:
+					break
 			var o := _v(c)
 			o.y = _v(frente).y + Cidade.MEIO_FIO
 			if reservado:
 				var lj: Array = LOJAS[Vector2i(q.i, q.j)]
-				_loja(Transform3D(Basis(Vector3.UP, yaw), o), minf(w - 0.6, 14.0), d, lj[0], lj[1], q.tipo)
+				_loja(Transform3D(Basis(Vector3.UP, yaw), o), minf(lw - 0.6, 14.0), d, lj[0], lj[1], q.tipo)
 			else:
-				saida.append({"t": Transform3D(Basis(Vector3.UP, yaw), o), "w": w - folga, "d": d, "uv": c, "f": f, "k": k,
+				saida.append({"t": Transform3D(Basis(Vector3.UP, yaw), o), "w": lw - folga, "d": d, "uv": c, "f": f, "k": k,
 					"ponta": k == 0 or k == qt - 1, "norte": norte})
 			x += w
 	return saida
@@ -705,7 +842,10 @@ func _q_centro(q: Dictionary) -> void:
 			continue
 		var terreo := 4.4
 		var tam := Vector3(w, terreo, pr)
-		_volume(t, Vector3(0, 0, z), tam, 6, cor.lerp(Color(0.8, 0.78, 0.74), 0.4), CONCRETO, 0.5)
+		var px := _baia_porta(w)
+		t = _nivelar(t, px, z + pr * 0.5)
+		_volume(t, Vector3(0, 0, z), tam, 6, cor.lerp(Color(0.8, 0.78, 0.74), 0.4), CONCRETO, 0.5, _predio("torre", t, Vector3(0, 0, z), tam, cor, px, 2.4, 2.6))
+		separa = true
 		_fundacao(t, Vector3(0, 0, z), tam, cor)
 		var est: int = [0, 1, 2, 2, 3, 1][rng.randi() % 6]
 		if est == 2:
@@ -714,6 +854,8 @@ func _q_centro(q: Dictionary) -> void:
 		var ht := andares * BAIA[est].y
 		var tw := w * rng.randf_range(0.76, 0.92)
 		var td := pr * rng.randf_range(0.72, 0.9)
+		var tw0 := tw
+		var td0 := td
 		var p := Vector3(0, terreo, z)
 		if andares > 13 and rng.randf() < 0.7:
 			# torre escalonada
@@ -737,6 +879,8 @@ func _q_centro(q: Dictionary) -> void:
 			sol.caixa(p, Vector3(tw * 0.4, 3.2, td * 0.4), cor.darkened(0.15))
 			sol.tubo(p + Vector3(0, 3.2, 0), p + Vector3(0, rng.randf_range(9, 15), 0), 0.12, 5, Color(0.7, 0.2, 0.15))
 			sol.xf = Transform3D.IDENTITY
+		var n_andar := 1 + rng.randi() % maxi(1, mini(andares, 9) - 2)
+		_alto(t, terreo + n_andar * BAIA[est].y, z, Vector3(tw0, BAIA[est].y, td0), Vector3(tw * 0.32, p.y + 0.1, z + td * 0.3), {"n_andar": n_andar + 1, "escritorio": est != 3})
 		_pegada(t, Vector3(0, 0, z), tam, Color(0.62, 0.6, 0.56), p.y, 0.0, cor)
 
 
@@ -782,10 +926,17 @@ func _sobrado(t: Transform3D, w: float, d: float, z: float, andares: int, nome :
 		cor = CORES_CASA[rng.randi() % CORES_CASA.size()]
 	var pr := minf(d, 17.0)
 	var zz := z + (d - pr) * 0.5
-	_volume(t, Vector3(0, 0, zz), Vector3(w, 4.2, pr), 6, cor, CONCRETO, 0.0)
+	var px := _baia_porta(w)
+	t = _nivelar(t, px, zz + pr * 0.5)
+	var ramo: String = "boteco" if nome != "" else RAMOS.keys()[rng.randi() % RAMOS.size()]
+	_volume(t, Vector3(0, 0, zz), Vector3(w, 4.2, pr), 6, cor, CONCRETO, 0.0, _predio("boteco" if nome != "" else "sobrado", t, Vector3(0, 0, zz), Vector3(w, 4.2, pr), cor, px, 1.8, 2.45, {"ramo": ramo}))
+	if nome == "":
+		_placa(t, Vector3(px, 3.5, zz + pr * 0.5 + 0.2), RAMOS[ramo][rng.randi() % RAMOS[ramo].size()], 0.44, Color(1, 0.98, 0.9), CORES_MORRO[rng.randi() % CORES_MORRO.size()].darkened(0.35), minf(4.4, w * 0.3))
+	separa = true
 	_fundacao(t, Vector3(0, 0, zz), Vector3(w, 4.2, pr), cor)
 	var h := andares * 3.1
 	_volume(t, Vector3(0, 4.2, zz), Vector3(w, h, pr), 0, cor)
+	_alto(t, 4.2, zz, Vector3(w, 3.1, pr), Vector3(w * 0.32, 4.2 + h + 0.1, zz + pr * 0.3), {"n_andar": 2, "escada": true})
 	sol.xf = t
 	sol.caixa(Vector3(0, 4.05, zz + pr * 0.5 + 0.15), Vector3(w + 0.1, 0.3, 0.4), cor.lightened(0.35), 7)
 	# frontao
@@ -807,11 +958,16 @@ func _q_orla(q: Dictionary) -> void:
 		var w: float = l.w
 		var pr := minf(l.d, 22.0)
 		var z: float = (l.d - pr) * 0.5
-		_volume(t, Vector3(0, 0, z), Vector3(w, 4.4, pr), 6, cor, CONCRETO, 0.4)
+		var px := _baia_porta(w)
+		t = _nivelar(t, px, z + pr * 0.5)
+		_volume(t, Vector3(0, 0, z), Vector3(w, 4.4, pr), 6, cor, CONCRETO, 0.4, _predio("orla", t, Vector3(0, 0, z), Vector3(w, 4.4, pr), cor, px, 2.4, 2.6))
+		separa = true
 		_fundacao(t, Vector3(0, 0, z), Vector3(w, 4.4, pr), cor)
 		var andares := rng.randi_range(4, 7) if l.norte else rng.randi_range(6, 13)
 		var tam := Vector3(w * 0.9, andares * 3.1, pr * 0.84)
 		_volume(t, Vector3(0, 4.4, z), tam, 3, cor)
+		var n_andar := rng.randi_range(1, andares - 1)
+		_alto(t, 4.4 + n_andar * 3.1, z, Vector3(tam.x, 3.1, tam.z), Vector3(tam.x * 0.32, 4.4 + tam.y + 0.1, z + tam.z * 0.3), {"n_andar": n_andar + 1})
 		_sacadas(t, Vector3(0, 4.4, z), tam, cor)
 		_tralha_telhado(t, Vector3(0, 4.4 + tam.y, z), tam)
 		if rng.randf() < 0.5:
@@ -838,43 +994,60 @@ func _casa(l: Dictionary) -> void:
 	var z := d * 0.5 - cd * 0.5 - rng.randf_range(5.0, 7.0)
 	var x := -w * 0.5 + cw * 0.5 + 0.6
 	var tam := Vector3(cw, h, cd)
-	_paredes(t, Vector3(x, 0, z), tam, 0, cor, rng.randf() * 50.0)
+	t = _nivelar(t, x - cw * 0.2, z + cd * 0.5)
+	_paredes(t, Vector3(x, 0, z), tam, 0, cor, rng.randf() * 50.0, 0, _predio("casa", t, Vector3(x, 0, z), tam, cor, x - cw * 0.2, 1.15, 2.15))
 	_fundacao(t, Vector3(x, 0, z), tam, cor)
-	_colide(t, Vector3(x, -1, z), tam + Vector3(0, 2, 0))
 	var telha := Color(0.7, 0.33, 0.2).lerp(Color(0.55, 0.27, 0.19), rng.randf())
 	_telhado(t, Vector3(x, h, z), tam, rng.randf_range(1.5, 2.2), telha)
 	sol.xf = t
 	# varanda
 	var zf := z + cd * 0.5
-	sol.caixa(Vector3(x, 0, zf + 1.2), Vector3(cw * 0.8, 0.15, 2.4), Color(0.6, 0.3, 0.24))
+	sol.caixa(Vector3(x, -1.5, zf + 1.2), Vector3(cw * 0.8, 1.54, 2.4), Color(0.6, 0.3, 0.24))
 	for s: float in [-0.38, 0.0, 0.38]:
-		sol.caixa(Vector3(x + cw * s, 0.15, zf + 2.2), Vector3(0.22, 2.45, 0.22), Color(0.95, 0.93, 0.88))
+		sol.caixa(Vector3(x + cw * s, -1.0, zf + 2.2), Vector3(0.22, 3.6, 0.22), Color(0.95, 0.93, 0.88))
+		_colide(t, Vector3(x + cw * s, -1.0, zf + 2.2), Vector3(0.24, 3.6, 0.24))
 	sol.quad(Vector3(x - cw * 0.44, 2.45, zf + 2.7), Vector3(x + cw * 0.44, 2.45, zf + 2.7), Vector3(x + cw * 0.44, 3.05, zf), Vector3(x - cw * 0.44, 3.05, zf), telha)
 	sol.quad(Vector3(x + cw * 0.44, 2.43, zf + 2.7), Vector3(x - cw * 0.44, 2.43, zf + 2.7), Vector3(x - cw * 0.44, 3.03, zf), Vector3(x + cw * 0.44, 3.03, zf), Color(0.8, 0.76, 0.68))
-	sol.caixa(Vector3(x - cw * 0.2, 0.1, zf + 0.04), Vector3(1.0, 2.15, 0.1), Color(0.36, 0.2, 0.12))
 	# muro com portao
 	var cm := cor.lerp(Color(0.92, 0.9, 0.85), 0.6)
 	var zm := d * 0.5
 	var pt := 3.6
-	sol.caixa(Vector3(-pt * 0.5, -1.5, zm), Vector3(w - pt, 2.7, 0.2), cm)
-	sol.caixa(Vector3(-w * 0.5 + 0.1, -2, zm - d * 0.5), Vector3(0.2, 3.6, d), cm.darkened(0.05))
-	sol.caixa(Vector3(w * 0.5 - pt, -1.5, zm), Vector3(0.35, 3.0, 0.35), cm.lightened(0.3))
-	# entrada de carro
-	sol.quad(Vector3(w * 0.5 - pt + 0.2, 0.03, zm), Vector3(w * 0.5 - 0.1, 0.03, zm), Vector3(w * 0.5 - 0.1, 0.03, zm - 9), Vector3(w * 0.5 - pt + 0.2, 0.03, zm - 9), Color(0.55, 0.52, 0.48))
+	var zc := zm - 0.0
 	sol.xf = Transform3D.IDENTITY
-	_colide(t, Vector3(-pt * 0.5, -1.5, zm), Vector3(w - pt, 2.7, 0.2))
-	_colide(t, Vector3(-w * 0.5 + 0.1, -2, 0), Vector3(0.2, 3.6, d))
+	# deixa passagem para a porta da frente
+	var xd := x - cw * 0.2
+	if xd - 0.9 > -w * 0.5 + 0.4:
+		_muro(t, Vector3(-w * 0.5, 0, zc), Vector3(xd - 0.9, 0, zc), 1.15, cm)
+	_muro(t, Vector3(xd + 0.9, 0, zc), Vector3(w * 0.5 - pt, 0, zc), 1.15, cm)
+	_muro(t, Vector3(-w * 0.5 + 0.1, 0, zc), Vector3(-w * 0.5 + 0.1, 0, zm - d), 1.5, cm.darkened(0.05))
+	var pg := Vector3(w * 0.5 - pt, 0, zm)
+	pg.y = _solo(t, pg) - 0.5
+	_colide(t, pg, Vector3(0.35, 2.0, 0.35))
+	sol.xf = t
+	sol.caixa(pg, Vector3(0.35, 2.0, 0.35), cm.lightened(0.3))
+	# entrada de carro, colada no terreno
+	for k in 5:
+		var q := []
+		for c: Vector2 in [Vector2(w * 0.5 - pt + 0.2, zm - k * 1.8), Vector2(w * 0.5 - 0.1, zm - k * 1.8), Vector2(w * 0.5 - 0.1, zm - (k + 1) * 1.8), Vector2(w * 0.5 - pt + 0.2, zm - (k + 1) * 1.8)]:
+			q.append(Vector3(c.x, _solo(t, Vector3(c.x, 0, c.y)) + 0.05, c.y))
+		sol.quad(q[0], q[1], q[2], q[3], Color(0.55, 0.52, 0.48))
+	sol.xf = Transform3D.IDENTITY
 	if rng.randf() < 0.55:
-		vagas.append({"t": t * Transform3D(Basis.IDENTITY, Vector3(w * 0.5 - pt * 0.5, 0.3, zm - 4.5))})
+		vagas.append({"t": t * Transform3D(Basis.IDENTITY, Vector3(w * 0.5 - pt * 0.5, _solo(t, Vector3(w * 0.5 - pt * 0.5, 0, zm - 4.5)) + 0.35, zm - 4.5))})
 	if rng.randf() < 0.7:
-		_arvore(t * Vector3(rng.randf_range(-w * 0.35, w * 0.1), 0, -d * 0.38), "arvore", 0.85)
+		var pa := Vector3(rng.randf_range(-w * 0.35, w * 0.1), 0, -d * 0.38)
+		pa.y = _solo(t, pa) - 0.05
+		_arvore(t * pa, "arvore", 0.85)
 	if rng.randf() < 0.5:
-		_inst("arbusto", _tr(t * Vector3(-w * 0.32, 0, zm - 1.5), rng.randf() * 6.0))
+		var pb := Vector3(-w * 0.44, 0, zm - 1.5)
+		pb.y = _solo(t, pb)
+		_inst("arbusto", _tr(t * pb, rng.randf() * 6.0, 0.8))
 	if not dois and rng.randf() < 0.4:
 		_caixa_dagua(t, Vector3(x + cw * 0.5 + 0.9, 2.6, z - cd * 0.3))
 		sol.xf = t
-		sol.caixa(Vector3(x + cw * 0.5 + 0.9, 0, z - cd * 0.3), Vector3(1.3, 2.6, 1.3), cor.darkened(0.1))
+		sol.caixa(Vector3(x + cw * 0.5 + 0.9, -3, z - cd * 0.3), Vector3(1.3, 5.6, 1.3), cor.darkened(0.1))
 		sol.xf = Transform3D.IDENTITY
+		_colide(t, Vector3(x + cw * 0.5 + 0.9, -3, z - cd * 0.3), Vector3(1.3, 5.6, 1.3))
 	_pegada(t, Vector3(x, 0, z), tam, Color(0.78, 0.5, 0.38), tam.y, 2.2, cor)
 
 
@@ -905,13 +1078,17 @@ func _barraco(l: Dictionary) -> void:
 		var tijolo := rng.randf() < 0.36
 		cor = TIJOLO.lerp(Color(0.72, 0.42, 0.28), rng.randf()) if tijolo else CORES_MORRO[rng.randi() % CORES_MORRO.size()]
 		var tam := Vector3(cw, 2.8, cd)
-		_paredes(t, Vector3(x, y, z), tam, 5 if tijolo else 0, cor, rng.randf() * 50.0)
-		_colide(t, Vector3(x, y - (4.0 if k == 0 else 0.0), z), tam + Vector3(0, 4.0 if k == 0 else 0.0, 0))
+		var vao := Rect2()
+		if k == 0:
+			t = _nivelar(t, cw * 0.2, cd * 0.5)
+			vao = _predio("barraco", t, Vector3(x, y, z), tam, cor, cw * 0.2, 1.1, 2.1)
+		else:
+			_colide(t, Vector3(x, y, z), tam)
+		_paredes(t, Vector3(x, y, z), tam, 5 if tijolo else 0, cor, rng.randf() * 50.0, 0, vao)
 		sol.xf = t
 		sol.caixa(Vector3(x, y + 2.8, z), Vector3(cw + 0.25, 0.18, cd + 0.25), CONCRETO, 7)
 		if k == 0:
 			sol.caixa(Vector3(x, y - 6, z), Vector3(cw, 6.0, cd), cor.darkened(0.35), 1)
-			sol.caixa(Vector3(x + cw * 0.2, y + 0.02, z + cd * 0.5 + 0.03), Vector3(0.95, 2.05, 0.1), CORES_MORRO[rng.randi() % CORES_MORRO.size()].darkened(0.3))
 		sol.xf = Transform3D.IDENTITY
 		y += 2.98
 	_pegada(t, Vector3.ZERO, Vector3(w, 0, d), cor.lerp(Color(0.6, 0.45, 0.36), 0.4), y, 0.0, cor)
@@ -942,9 +1119,9 @@ func _barraco(l: Dictionary) -> void:
 
 func _galpao(t: Transform3D, w: float, d: float, z: float, h: float, cor: Color, nome := "") -> void:
 	var tam := Vector3(w, h, d)
-	_paredes(t, Vector3(0, 0, z), tam, 4, cor, rng.randf() * 50.0)
+	t = _nivelar(t, -w * 0.2, z + d * 0.5)
+	_paredes(t, Vector3(0, 0, z), tam, 4, cor, rng.randf() * 50.0, 0, _predio("galpao", t, Vector3(0, 0, z), tam, cor, -w * 0.2, 4.6, minf(4.2, h - 1.5)))
 	_fundacao(t, Vector3(0, 0, z), tam, cor)
-	_colide(t, Vector3(0, 0, z), tam)
 	sol.xf = t
 	var x := w * 0.5 + 0.4
 	var zf := z + d * 0.5 + 0.4
@@ -955,10 +1132,6 @@ func _galpao(t: Transform3D, w: float, d: float, z: float, h: float, cor: Color,
 	sol.quad(Vector3(0, h + hh, zf), Vector3(x, h - 0.1, zf), Vector3(x, h - 0.1, zt), Vector3(0, h + hh, zt), ct.darkened(0.08))
 	sol.tri(Vector3(-w * 0.5, h, z + d * 0.5), Vector3(w * 0.5, h, z + d * 0.5), Vector3(0, h + hh, z + d * 0.5), cor.lightened(0.1))
 	sol.tri(Vector3(w * 0.5, h, z - d * 0.5), Vector3(-w * 0.5, h, z - d * 0.5), Vector3(0, h + hh, z - d * 0.5), cor.lightened(0.1))
-	sol.caixa(Vector3(-w * 0.2, 0, z + d * 0.5), Vector3(5, minf(4.6, h - 1.5), 0.25), Color(0.3, 0.33, 0.35))
-	for k in 4:
-		sol.caixa(Vector3(-w * 0.2, 0.5 + k * 1.0, z + d * 0.5 + 0.03), Vector3(5, 0.08, 0.25), Color(0.4, 0.43, 0.45))
-	sol.caixa(Vector3(w * 0.28, 0, z + d * 0.5), Vector3(1.1, 2.2, 0.2), Color(0.55, 0.2, 0.12))
 	sol.xf = Transform3D.IDENTITY
 	_pegada(t, Vector3(0, 0, z), tam, Color(0.52, 0.54, 0.55), h, hh, cor)
 	if nome != "":
@@ -1131,8 +1304,8 @@ func _q_campo(q: Dictionary) -> void:
 	# arquibancada
 	for k in 5:
 		sol.caixa(Vector3(0, 0, -H - 4 - k * 1.1), Vector3(40, 0.5 + k * 0.5, 1.1), [Color(0.9, 0.35, 0.2), Color(0.95, 0.78, 0.25)][k % 2])
+		_colide(t, Vector3(0, 0, -H - 4 - k * 1.1), Vector3(40, 0.5 + k * 0.5, 1.1))
 	sol.xf = Transform3D.IDENTITY
-	_colide(t, Vector3(0, 0, -H - 6.2), Vector3(40, 1.4, 5.5))
 	for s: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
 		_inst("refletor", t * _tr(Vector3(s.x * 33, 0, s.y * 24), atan2(s.x * 33, s.y * 24) + PI))
 	for k in 14:
@@ -1202,11 +1375,10 @@ func _q_obra(q: Dictionary) -> void:
 	_placa(t, Vector3(hx * 0.5 + 4, 1.5, hz + 0.2), "O FUTURO É NOSSO", 0.95, Color(0.95, 0.95, 0.95))
 	_placa(t, Vector3(0, niveis * ALT - 1.6, D * 0.5 + 0.1), "TORRE COLOSSO", 2.6, Color(1.0, 0.78, 0.2), Color(0.1, 0.17, 0.3), 30.0)
 	sol.xf = t
-	sol.caixa(Vector3(-hx + 9, 0, hz - 8), Vector3(7, 2.8, 2.8), Color(0.9, 0.9, 0.86))
 	for k in 6:
 		sol.caixa(Vector3(hx - 7, k * 0.32, hz - 12), Vector3(3 - k * 0.2, 0.3, 5 - k * 0.3), Color(0.68, 0.36, 0.24) if k % 2 == 0 else Color(0.75, 0.42, 0.28))
 	sol.xf = Transform3D.IDENTITY
-	_colide(t, Vector3(-hx + 9, 0, hz - 8), Vector3(7, 2.8, 2.8))
+	_volume(t, Vector3(-hx + 9, 0, hz - 8), Vector3(7, 2.8, 4.0), 7, Color(0.9, 0.9, 0.86), Color(0.8, 0.8, 0.78), 0.0, _predio("obra", t, Vector3(-hx + 9, 0, hz - 8), Vector3(7, 2.8, 4.0), Color(0.9, 0.9, 0.86), -hx + 10.5, 1.1, 2.1))
 	for k in 10:
 		_inst("cone", _tr(t * Vector3(-7 + k * 1.6, 0, hz + 1.2 + (k % 2) * 0.4), 0))
 	_pegada(t, Vector3.ZERO, Vector3(W, 0, D), Color(0.85, 0.66, 0.25), niveis * ALT)
@@ -1283,9 +1455,10 @@ func _q_largo(q: Dictionary) -> void:
 	var ig := t * Transform3D(Basis.IDENTITY, Vector3(0, 0, -hz + 14))
 	var br := Color(0.95, 0.92, 0.84)
 	var oc := Color(0.86, 0.6, 0.22)
-	_paredes(ig, Vector3(0, 0, 0), Vector3(12, 9, 24), 7, br, 1.0)
+	ig = _nivelar(ig, 0.0, 12.0)
+	_paredes(ig, Vector3(0, 0, 0), Vector3(12, 9, 24), 7, br, 1.0, 0, _predio("igreja", ig, Vector3.ZERO, Vector3(12, 9, 24), br, 0.0, 2.8, 3.9))
 	_telhado(ig * Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3.ZERO), Vector3(0, 9, 0), Vector3(24, 0, 12), 3.6, Color(0.68, 0.32, 0.2), 0.3)
-	_colide(ig, Vector3.ZERO, Vector3(12, 11, 24))
+	_colide(ig, Vector3(0, 9, 0), Vector3(9, 2.4, 24))
 	for s: float in [-1.0, 1.0]:
 		_paredes(ig, Vector3(s * 7.4, 0, 10.5), Vector3(4, 15, 4), 7, br, 1.0)
 		_colide(ig, Vector3(s * 7.4, 0, 10.5), Vector3(4, 15, 4))
@@ -1297,7 +1470,6 @@ func _q_largo(q: Dictionary) -> void:
 		sol.tubo(Vector3(s * 7.4, 17, 10.5), Vector3(s * 7.4, 18.6, 10.5), 0.08, 5, oc)
 		sol.xf = Transform3D.IDENTITY
 	sol.xf = ig
-	sol.caixa(Vector3(0, 0, 12.0), Vector3(3.0, 4.4, 0.3), Color(0.12, 0.34, 0.36))
 	sol.caixa(Vector3(0, 4.4, 12.0), Vector3(3.8, 0.4, 0.5), oc, 7)
 	for s: float in [-1.0, 1.0]:
 		sol.caixa(Vector3(s * 3.6, 5.6, 12.0), Vector3(1.2, 2.2, 0.2), Color(0.16, 0.26, 0.4))
@@ -1317,13 +1489,13 @@ func _q_largo(q: Dictionary) -> void:
 	frentes["boteco"] = bt.basis.z
 	# garagem da Faisca (lado leste) virada para oeste
 	var gt := t * Transform3D(Basis(Vector3.UP, -PI * 0.5), Vector3(hx - 8, 0, hz - 16))
-	_volume(gt, Vector3.ZERO, Vector3(15, 4.2, 14), 7, Color(0.16, 0.5, 0.5), CONCRETO, 0.3)
+	gt = _nivelar(gt, 4.5, 7.0)
+	_volume(gt, Vector3.ZERO, Vector3(15, 4.2, 14), 7, Color(0.16, 0.5, 0.5), CONCRETO, 0.3, _predio("garagem", gt, Vector3.ZERO, Vector3(15, 4.2, 14), Color(0.16, 0.5, 0.5), 4.5, 1.25, 2.3))
 	_volume(gt, Vector3(2.5, 4.2, -1), Vector3(9, 3.1, 10), 0, Color(0.93, 0.5, 0.3))
 	sol.xf = gt
 	sol.caixa(Vector3(-2.5, 0, 7.0), Vector3(6, 3.3, 0.16), Color(0.85, 0.82, 0.75))
 	for k in 7:
 		sol.caixa(Vector3(-2.5, 0.35 + k * 0.42, 7.05), Vector3(6, 0.05, 0.16), Color(0.55, 0.53, 0.5))
-	sol.caixa(Vector3(4.5, 0, 7.0), Vector3(1.2, 2.3, 0.16), Color(0.9, 0.35, 0.18))
 	sol.xf = Transform3D.IDENTITY
 	_caixa_dagua(gt, Vector3(5, 7.3, -3))
 	_placa(gt, Vector3(-2.5, 3.75, 7.2), "FAÍSCA MOTOS", 0.75, Color(1, 0.85, 0.3))
@@ -1354,19 +1526,49 @@ func _farol() -> void:
 	var w := Cidade.warp(p)
 	var o := Vector3(w.x, Cidade.terreno(p) - 0.4, w.y)
 	var t := Transform3D(Basis.IDENTITY, o)
+	t = Transform3D(Basis(Vector3.UP, PI * 0.5), o)
 	sol.xf = t
-	sol.cilindro(Vector3.ZERO, 5.5, 5.0, 1.6, 20, Color(0.55, 0.5, 0.44))
+	sol.cilindro(Vector3(0, -3, 0), 5.6, 5.5, 3.2, 20, Color(0.55, 0.5, 0.44))
+	var claro := Color(0.95, 0.93, 0.88)
+	var agua := Color(0.1, 0.5, 0.52)
+	# primeiro anel com o vao da porta virado para a cidade
+	var nq := 24
+	for k in nq:
+		var a0 := TAU * (k - 0.5) / nq
+		var a1 := TAU * (k + 0.5) / nq
+		var base := 2.3 if k == 0 or k == 1 or k == nq - 1 else 0.2
+		var pa := Vector3(sin(a0) * 3.3, base, cos(a0) * 3.3)
+		var pb := Vector3(sin(a1) * 3.3, base, cos(a1) * 3.3)
+		sol.quad(pa, pb, Vector3(pb.x * 0.97, 3.4, pb.z * 0.97), Vector3(pa.x * 0.97, 3.4, pa.z * 0.97), claro)
 	var r0 := 3.2
-	for k in 7:
-		var r1 := lerpf(3.2, 2.0, (k + 1) / 7.0)
-		sol.cilindro(Vector3(0, 1.6 + k * 3.2, 0), r0, r1, 3.2, 20, Color(0.95, 0.93, 0.88) if k % 2 == 0 else Color(0.1, 0.5, 0.52), false)
+	for k in range(1, 8):
+		var r1 := lerpf(3.2, 2.0, k / 7.0)
+		sol.cilindro(Vector3(0, 0.2 + k * 3.2, 0), r0, r1, 3.2, 20, claro if k % 2 == 0 else agua, false)
 		r0 = r1
-	sol.cilindro(Vector3(0, 24, 0), 3.0, 3.0, 0.4, 20, Color(0.3, 0.3, 0.32))
-	sol.cilindro(Vector3(0, 24.4, 0), 1.5, 1.5, 2.6, 12, Color(1.0, 0.85, 0.5, 0.1))
-	sol.cilindro(Vector3(0, 27, 0), 2.1, 0.2, 1.6, 14, Color(0.85, 0.3, 0.16))
+	sol.cilindro(Vector3(0, 25.8, 0), 3.4, 3.4, 0.4, 20, Color(0.3, 0.3, 0.32))
+	for k in 16:
+		var a := TAU * k / 16.0
+		var b := TAU * (k + 1) / 16.0
+		sol.tubo(Vector3(cos(a) * 3.25, 26.2, sin(a) * 3.25), Vector3(cos(a) * 3.25, 27.2, sin(a) * 3.25), 0.04, 4, Color(0.3, 0.3, 0.32))
+		sol.tubo(Vector3(cos(a) * 3.25, 27.2, sin(a) * 3.25), Vector3(cos(b) * 3.25, 27.2, sin(b) * 3.25), 0.05, 4, Color(0.3, 0.3, 0.32))
+	sol.cilindro(Vector3(0, 26.2, 0), 1.5, 1.5, 2.6, 12, Color(1.0, 0.85, 0.5, 0.1))
+	sol.cilindro(Vector3(0, 28.8, 0), 2.1, 0.2, 1.6, 14, Color(0.85, 0.3, 0.16))
 	sol.xf = Transform3D.IDENTITY
-	_colide(t, Vector3.ZERO, Vector3(6.5, 27, 6.5))
-	locais["farol"] = o + Vector3(0, 27.0, 0)
+	_predio("farol", t, Vector3(0, 0.2, 0), Vector3(5.6, 3.2, 6.3), claro, 0.0, 1.2, 2.1)
+	predios[-1]["topo"] = t * Vector3(0, 26.3, 2.4)
+	predios[-1]["escada"] = true
+	for c: Array in [[3.2, 3.4, 25.8], [3.4, 25.8, 26.2], [1.5, 26.2, 28.8]]:
+		var cil := CylinderShape3D.new()
+		cil.radius = c[0]
+		cil.height = c[2] - c[1]
+		var cs := CollisionShape3D.new()
+		cs.shape = cil
+		cs.position = o + Vector3(0, (c[1] + c[2]) * 0.5, 0)
+		corpo.add_child(cs)
+	for k in 16:
+		var a := TAU * (k + 0.5) / 16.0
+		_colide(t * Transform3D(Basis(Vector3.UP, a), Vector3.ZERO), Vector3(0, 26.2, 3.35), Vector3(1.35, 1.0, 0.1))
+	locais["farol"] = o + Vector3(0, 28.0, 0)
 	locais["farol_base"] = Vector3(o.x + 9, o.y + 0.9, o.z)
 	_pegada(t, Vector3.ZERO, Vector3(8, 0, 8), Color(0.95, 0.4, 0.25), 27.0, 2.0)
 
@@ -1634,6 +1836,8 @@ func _multimalhas() -> void:
 					mm.set_instance_custom_data(i, l[i].cor)
 				else:
 					mm.set_instance_color(i, l[i].cor)
+				if l[i].has("predio"):
+					predios[l[i].predio].folhas.append({"mm": mm, "i": i, "t": l[i].t, "tipo": tipo})
 				if tipo in Objetos.QUEBRAVEIS:
 					var o: Vector3 = l[i].t.origin
 					var c := Vector2i(floori(o.x / 12.0), floori(o.z / 12.0))

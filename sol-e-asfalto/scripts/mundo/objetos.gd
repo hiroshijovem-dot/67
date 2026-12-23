@@ -4,7 +4,7 @@ extends RefCounted
 ## A cor da instancia multiplica as partes brancas.
 
 const QUEBRAVEIS: Array[String] = ["poste", "lixeira", "hidrante", "telefone", "banca", "saco", "banco", "mesa", "guardasol", "cadeira", "cone", "barril", "semaforo", "arbusto"]
-const ALCANCE := {"lixeira": 110.0, "hidrante": 110.0, "saco": 90.0, "cone": 110.0, "cadeira": 120.0, "mesa": 130.0, "banco": 130.0, "telefone": 140.0, "banca": 160.0, "barril": 130.0, "lente": 180.0, "arvore": 330.0, "ipe": 330.0, "coqueiro": 420.0, "arbusto": 160.0, "guardasol": 260.0, "poste": 300.0, "semaforo": 260.0, "poste_fio": 330.0, "mancha": 420.0}
+const ALCANCE := {"lixeira": 110.0, "hidrante": 110.0, "saco": 90.0, "cone": 110.0, "cadeira": 120.0, "mesa": 130.0, "banco": 130.0, "telefone": 140.0, "banca": 160.0, "barril": 130.0, "lente": 180.0, "arvore": 330.0, "ipe": 330.0, "coqueiro": 420.0, "arbusto": 160.0, "guardasol": 260.0, "poste": 300.0, "semaforo": 260.0, "poste_fio": 330.0, "mancha": 420.0, "porta": 260.0, "porta_vidro": 300.0, "portao": 340.0, "fundo": 260.0}
 
 const B := Color.WHITE
 
@@ -12,7 +12,7 @@ const B := Color.WHITE
 static func criar_todos() -> Dictionary:
 	var r := {}
 	for t: String in ["coqueiro", "arvore", "ipe", "arbusto", "poste", "poste_fio", "semaforo", "banco", "lixeira", "hidrante",
-			"telefone", "banca", "saco", "mesa", "guardasol", "cadeira", "cone", "barril", "refletor", "caju"]:
+			"telefone", "banca", "saco", "mesa", "guardasol", "cadeira", "cone", "barril", "refletor", "caju", "porta", "porta_vidro", "portao", "fundo"]:
 		var m := Malha.new()
 		Objetos.new().call("_" + t, m)
 		r[t] = m.malha()
@@ -25,6 +25,38 @@ static func criar_todos() -> Dictionary:
 	l.disco(Vector3.ZERO, 0.15, 12, B)
 	r["lente"] = l.malha()
 	return r
+
+
+## Folhas de porta: 1 x 1 m, esticadas ate o tamanho do vao. Frente = +Z.
+func _porta(m: Malha) -> void:
+	m.caixa(Vector3.ZERO, Vector3(1, 1, 0.07), B, 7)
+	for x: float in [-0.22, 0.22]:
+		for y: float in [0.1, 0.55]:
+			m.caixa(Vector3(x, y, 0.03), Vector3(0.32, 0.34, 0.03), Color(0.82, 0.82, 0.82), 7)
+	m.bola(Vector3(0.4, 0.46, 0.07), Vector3(0.035, 0.02, 0.035), 6, 4, Color(0.95, 0.8, 0.35))
+
+
+func _porta_vidro(m: Malha) -> void:
+	var al := Color(0.5, 0.52, 0.54)
+	m.extra = Vector2(1, 0)
+	m.caixa(Vector3.ZERO, Vector3(0.96, 0.98, 0.03), Color(0.16, 0.26, 0.3), 7)
+	m.extra = Vector2.ZERO
+	for x: float in [-0.485, -0.01, 0.01, 0.485]:
+		m.caixa(Vector3(x, 0, 0), Vector3(0.028, 1, 0.08), al, 7)
+	m.caixa(Vector3.ZERO, Vector3(1, 0.06, 0.08), al, 7)
+	m.caixa(Vector3(0, 0.96, 0), Vector3(1, 0.04, 0.08), al, 7)
+	for x: float in [-0.06, 0.06]:
+		m.caixa(Vector3(x, 0.36, 0.07), Vector3(0.018, 0.24, 0.05), Color(0.92, 0.9, 0.84), 7)
+
+
+func _portao(m: Malha) -> void:
+	for k in 12:
+		m.caixa(Vector3(0, k / 12.0, 0), Vector3(1, 0.076, 0.12), Color(0.5, 0.54, 0.56) if k % 2 == 0 else Color(0.42, 0.46, 0.48), 7)
+	m.caixa(Vector3(0, 0.05, 0.08), Vector3(0.12, 0.03, 0.05), Color(0.95, 0.75, 0.2), 7)
+
+
+func _fundo(m: Malha) -> void:
+	m.quad(Vector3(-0.5, 0, 0), Vector3(0.5, 0, 0), Vector3(0.5, 1, 0), Vector3(-0.5, 1, 0), Color(0.12, 0.1, 0.09))
 
 
 func _coqueiro(m: Malha) -> void:
