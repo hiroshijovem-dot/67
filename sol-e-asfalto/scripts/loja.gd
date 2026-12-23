@@ -41,6 +41,7 @@ var t_solta := 0.0
 var coragem := 0.0
 var _acum := 0.0
 var _hora := -1.0
+var luz := OmniLight3D.new()
 var arrombando := 0.0
 
 
@@ -70,6 +71,15 @@ func _ready() -> void:
 	porta.collision_layer = 1
 	add_child(porta)
 	_por_porta(0.0)
+	luz.light_color = Color(1.0, 0.93, 0.8)
+	luz.light_energy = 2.4
+	luz.omni_range = 11.0
+	luz.omni_attenuation = 0.8
+	luz.light_specular = 0.2
+	luz.visible = false
+	add_child(luz)
+	luz.global_position = d.centro + Vector3(0, 1.9, 0)
+
 
 
 func _por_porta(k: float) -> void:
@@ -151,6 +161,7 @@ func _physics_process(dt: float) -> void:
 		alvo = porta_k if porta_k > 0.0 and porta_k < 0.4 else 0.0
 	if porta_k != alvo:
 		_por_porta(move_toward(porta_k, alvo, dt * 0.6))
+	luz.visible = porta_k < 0.5 and p.distance_to(d.centro) < 45.0
 	var perto := p.distance_to(d.centro) < 85.0
 	if perto and not ativo:
 		ativo = true

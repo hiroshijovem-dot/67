@@ -87,19 +87,11 @@ func _draw() -> void:
 	draw_texture_rect(h.mapa.tex, Rect2(_tela(Mapa.ORIGEM), Mapa.TAM * zoom), false)
 	var ft := Estilo.titulo()
 	var fb := Estilo.forte()
-	var feitos := {}
-	for q in Jogo.cidade.quarteiroes:
-		if feitos.has(q.tipo):
-			feitos[q.tipo].append((q.r as Rect2).get_center())
-		else:
-			feitos[q.tipo] = [(q.r as Rect2).get_center()]
-	for t: String in feitos:
-		var s := Vector2.ZERO
-		for c: Vector2 in feitos[t]:
-			s += c
-		var p := _tela(Cidade.warp(s / feitos[t].size()))
-		var n: String = Cidade.NOMES[t]
-		var tam := int(clampf(15 * zoom, 13, 26))
+	for q: Array in [["Morro do Caju", -330, -285], ["Jardim Goiaba", -105, -285], ["Vila Torneira", 285, -250], ["Porto Ferrugem", 375, -105], ["Centro Velho", -100, -195], ["Obra da Colosso", 0, -105],
+			["Parque das Garças", 0, -10], ["Campinho da Vila", -285, 85], ["Largo da Matriz", -100, 100], ["Orla do Sal", 50, 175], ["Praia do Sal", -40, 262], ["Farol", -450, 78]]:
+		var p := _tela(Cidade.warp(Vector2(q[1], q[2])))
+		var n: String = q[0]
+		var tam := int(clampf(14 * zoom, 12, 26))
 		var w := ft.get_string_size(n, HORIZONTAL_ALIGNMENT_LEFT, -1, tam).x
 		draw_string_outline(ft, p - Vector2(w * 0.5, 0), n, HORIZONTAL_ALIGNMENT_LEFT, -1, tam, 7, Color(Estilo.PETROLEO, 0.8))
 		draw_string(ft, p - Vector2(w * 0.5, 0), n, HORIZONTAL_ALIGNMENT_LEFT, -1, tam, Estilo.CREME)

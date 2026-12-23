@@ -23,6 +23,8 @@ var cajus: Array[Item] = []
 var rng := RandomNumberGenerator.new()
 var _motivo := ""
 var t_contato := 0.0
+var taxi_carro: Veiculo
+var turno := 0
 
 
 func montar() -> void:
@@ -106,6 +108,8 @@ func _physics_process(dt: float) -> void:
 	if ativa and _motivo == "":
 		if Jogo.jogador.morto:
 			falhar("Você apagou")
+		elif bico == "taxi" and Jogo.jogador.carro != taxi_carro:
+			falhar("%d corridas nesse turno" % turno)
 
 
 func acao(p: Vector3) -> String:
@@ -197,9 +201,7 @@ func _limpar() -> void:
 			n.alerta = false
 			n.guarda = n.global_position
 			n.visao = 0.0
-			get_tree().create_timer(20.0).timeout.connect(func() -> void:
-				if is_instance_valid(n):
-					n.queue_free())
+			Jogo.sumir(n, 20.0)
 		else:
 			n.queue_free()
 	lixo.clear()
@@ -252,15 +254,17 @@ func cena(falas: Array, quem: Humano) -> bool:
 	h.definir_objetivo("")
 	var cam := Jogo.camera
 	cam.livre = true
-	quem.virar_para(j.global_position)
-	j.virar_para(quem.global_position)
 	var d := quem.global_position - j.global_position
 	d.y = 0.0
+	if d.length() < 0.5:
+		d = quem.global_basis.z     # em cima da pessoa: vai para a frente dela
+	else:
+		quem.virar_para(j.global_position)
 	if d.length() < 1.3 or d.length() > 2.6:
 		var np := quem.global_position - d.normalized() * 1.7
 		j.global_position = Vector3(np.x, _chao(np), np.z)
-		d = quem.global_position - j.global_position
-		d.y = 0.0
+	quem.virar_para(j.global_position)
+	j.virar_para(quem.global_position)
 	var ant := ""
 	for f: Array in falas:
 		var dele: bool = f[0] != "faisca"
@@ -810,6 +814,7 @@ func _m5() -> bool:
 	cam.trancado = true
 	var pc := Piloto.assumir(cam, "rota", Pessoa.FIXOS.capanga, "capanga")
 	pc.definir_rota(pts, 11.5)
+	pc.lados = [0.0, 4.4]
 	for k in 2:
 		var v := veiculo("mandacaru", pts[0] + (pts[0] - pts[1]).normalized() * 11.0 * (k + 1) + Vector3(0, 0.3, 0), pts[0], Color(0.12, 0.19, 0.34))
 		v.de_quem = "colosso"
@@ -957,10 +962,12 @@ func _m6() -> bool:
 	for k in range(1, nos.size()):
 		var a := Cidade.p3_uv(nos[k - 1])
 		var b := Cidade.p3_uv(nos[k])
+		var d := (b - a).normalized()
 		for q in 7:
-			pts.append(Cidade.p3(a.lerp(b, (q + 0.5) / 7.0), 0.1))
+			pts.append(Cidade.p3(a.lerp(b, (q + 0.5) / 7.0) + Vector2(-d.y, d.x) * 2.5, 0.1))
 	var pv := Piloto.assumir(fuga, "rota", Pessoa.FIXOS.valdir, "valdir")
 	pv.definir_rota(pts, 20.0)
+	pv.lados = [0.0, 2.5, 5.0]
 	pv.modo = "parado"
 	var meu := veiculo("carcara", ini, ini + fr, Color(0.1, 0.62, 0.6))
 	meu.de_quem = "faisca"
@@ -1037,7 +1044,8 @@ func taxi() -> void:
 	atualizar()
 	var carro := Jogo.jogador.carro
 	Jogo.hud.titulo("BANDEIRA DOIS", "Corridas de táxi", Estilo.SOL, 2.2)
-	var n := 0
+	taxi_carro = carro
+	turno = 0
 	while ativa:
 		var pj := Jogo.jogador.global_position
 		var b := {}
@@ -1059,13 +1067,8 @@ func taxi() -> void:
 		g.global_position = b.p
 		g.virar_para(b.rua)
 		g.boneco.modo = "acena"
-		var no_taxi := func() -> bool:
-			if Jogo.jogador.carro != carro:
-				falhar("%d corridas nesse turno" % n)
-				return false
-			return true
 		marco(b.rua, 4.0)
-		if not await ate(func() -> bool: return no_taxi.call() and Jogo.jogador.global_position.distance_to(b.rua) < 5.0 and absf(carro.vf) < 1.5):
+		if not await ate(func() -> bool: return Jogo.jogador.global_position.distance_to(b.rua) < 5.0 and absf(carro.vf) < 1.5):
 			return
 		tirar_marcos()
 		if is_instance_valid(g):
@@ -1095,12 +1098,12 @@ func taxi() -> void:
 		objetivo("Leve o passageiro: " + nome)
 		Jogo.hud.dizer("radio", ["Pé na tábua que eu tô atrasada!", "Pode ir com calma. Mentira, não pode.", "Conhece um atalho? Eu também não."][rng.randi() % 3])
 		marco(alvo.rua, 4.5, Estilo.FOLHA)
-		if not await ate(func() -> bool: return no_taxi.call() and Jogo.jogador.global_position.distance_to(alvo.rua) < 6.0 and absf(carro.vf) < 1.5):
+		if not await ate(func() -> bool: return Jogo.jogador.global_position.distance_to(alvo.rua) < 6.0 and absf(carro.vf) < 1.5):
 			return
 		tirar_marcos()
 		var gorj := int(maxf(0.0, Jogo.hud.cron) * 1.5)
 		cronometro(-1.0)
-		n += 1
+		turno += 1
 		Jogo.progresso.entregas += 1
 		var pago := 18 + int(dist * 0.13) + gorj
 		Jogo.ganhar(pago)

@@ -46,7 +46,8 @@ func _ready() -> void:
 	s.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 	amb.background_mode = Environment.BG_SKY
 	amb.sky = s
-	amb.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	amb.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	amb.ambient_light_sky_contribution = 0.55
 	amb.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	amb.tonemap_exposure = 1.0
 	amb.tonemap_white = 3.2
@@ -172,6 +173,8 @@ func aplicar() -> void:
 	var d := Vector3(cos(ang), sin(ang) * 0.92, 0.42)
 	sol.look_at_from_position(Vector3.ZERO, -d.normalized(), Vector3.UP)
 	amb.ambient_light_energy = lerpf(a[5], b[5], k)
+	# metade do ceu, metade de uma luz rebatida pelo chao claro: sombra menos azul
+	amb.ambient_light_color = luz.lerp(Color(0.86, 0.8, 0.74), 0.6) * lerpf(0.62, 0.3, maxf(noite, cz * 0.6))
 	amb.fog_light_color = hz.lerp(Color(1, 1, 1), 0.05)
 	amb.fog_sun_scatter = 0.12 * (1.0 - noite)
 	amb.fog_depth_end = lerpf(2100.0, 520.0, chuva)

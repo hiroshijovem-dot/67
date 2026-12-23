@@ -328,7 +328,11 @@ func _impacto(_dt: float, v: Vector3) -> void:
 	if forca > 2.6 and _t > 0.5:
 		var forte := clampf(forca / 16.0, 0.08, 1.0)
 		if forca > 4.5:
-			ferir((forca - 3.0) * 26.0, null)
+			var q := (forca - 3.0) * 26.0
+			# quem faz percurso de missao so sofre de verdade quando a jogadora esta por perto
+			if motorista is Piloto and motorista.modo != "transito" and Jogo.jogador and Jogo.jogador.global_position.distance_to(global_position) > 9.0:
+				q *= 0.12
+			ferir(q, null)
 		if Jogo.efeitos:
 			Jogo.efeitos.batida(global_position + up * 0.5 - dv.normalized() * d.l * 0.4 * -1.0, forte)
 		Som.em("batida_forte" if forte > 0.45 else "batida", global_position, linear_to_db(0.35 + forte))

@@ -170,6 +170,4 @@ func falar(t: String, dur := 2.6) -> void:
 	l.position = Vector3(0, 2.15, 0)
 	l.visibility_range_end = 28.0
 	add_child(l)
-	get_tree().create_timer(dur).timeout.connect(func() -> void:
-		if is_instance_valid(l):
-			l.queue_free())
+	Jogo.sumir(l, dur)

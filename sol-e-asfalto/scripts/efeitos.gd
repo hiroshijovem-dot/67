@@ -84,7 +84,7 @@ func _solta(p: Vector3, qtd: int, vida: float, tam: Vector2, vel: Vector2, cor: 
 	add_child(c)
 	c.global_position = p
 	c.emitting = true
-	get_tree().create_timer(vida + 0.6).timeout.connect(c.queue_free)
+	Jogo.sumir(c, vida + 0.6)
 	return c
 
 
@@ -191,7 +191,7 @@ func traco(a: Vector3, b: Vector3) -> void:
 	mi.material_override = _mat_solido
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
-	get_tree().create_timer(0.045).timeout.connect(mi.queue_free)
+	Jogo.sumir(mi, 0.045)
 
 
 func clarao_tiro(p: Vector3, dir: Vector3) -> void:
@@ -266,7 +266,7 @@ func _quebrar(o: Dictionary, v: Veiculo, sp: float) -> void:
 	r.global_transform = o.t
 	r.linear_velocity = v.linear_velocity * randf_range(0.7, 1.0) + Vector3(0, sp * 0.22, 0)
 	r.angular_velocity = Vector3(randf_range(-3, 3), randf_range(-3, 3), randf_range(-3, 3))
-	get_tree().create_timer(9.0).timeout.connect(r.queue_free)
+	Jogo.sumir(r, 9.0)
 
 
 func _jato(p: Vector3) -> void:
@@ -286,8 +286,10 @@ func _jato(p: Vector3) -> void:
 	c.color = Color(0.8, 0.93, 1.0, 0.6)
 	add_child(c)
 	c.global_position = p
-	get_tree().create_timer(14.0).timeout.connect(func() -> void: c.emitting = false)
-	get_tree().create_timer(16.0).timeout.connect(c.queue_free)
+	get_tree().create_timer(14.0, false).timeout.connect(func() -> void:
+		if is_instance_valid(c):
+			c.emitting = false)
+	Jogo.sumir(c, 16.0)
 
 
 ## Restaura postes e lixeiras longe do jogador.

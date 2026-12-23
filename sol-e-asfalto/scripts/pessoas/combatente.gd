@@ -104,7 +104,7 @@ func _physics_process(dt: float) -> void:
 				erro *= 1.7
 			var p := pa + Vector3(randf_range(-erro, erro), 1.0 + randf_range(-erro, erro) * 0.6, randf_range(-erro, erro))
 			boneco.recuo_tiro = 1.0
-			Armas.disparar(self, global_position + Vector3(0, 1.4, 0) - global_basis.z * 0.65, p, arma, 6.0 if arma == "pistola" else 4.0)
+			Armas.disparar(self, global_position + Vector3(0, 1.4, 0) - global_basis.z * 0.65, p, arma, 5.0 if arma == "pistola" else 3.0)
 	elif dist < 1.6 and not alvo.dirigindo:
 		if lado == "policia" and Jogo.policia.nivel <= 2:
 			prende += dt

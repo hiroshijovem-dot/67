@@ -309,9 +309,9 @@ func _cenas(p: Vector3) -> void:
 func _ritmo() -> void:
 	var h := Jogo.clima.hora
 	var rush := exp(-pow(h - 8.0, 2.0) / 1.6) + exp(-pow(h - 18.0, 2.0) / 2.2)
-	Jogo.transito.max_carros = int(12 + rush * 5.0)
+	Jogo.transito.max_carros = int(17 + rush * 6.0)
 	var q := Jogo.cidade.quarteirao_em(Vector2(Jogo.jogador.global_position.x, Jogo.jogador.global_position.z))
-	Jogo.transito.max_gente = int(22 * {"C": 1.3, "O": 1.25, "B": 1.2, "M": 1.15, "K": 1.0, "R": 0.85, "I": 0.65, "P": 0.35, "X": 0.7, "F": 1.0}.get(q.get("tipo", "C"), 0.8) + rush * 5.0)
+	Jogo.transito.max_gente = int(28 * {"C": 1.3, "O": 1.25, "B": 1.2, "M": 1.15, "K": 1.0, "R": 0.85, "I": 0.65, "P": 0.35, "X": 0.7, "F": 1.0}.get(q.get("tipo", "C"), 0.8) + rush * 5.0)
 
 
 func _cachorros(p: Vector3) -> void:
@@ -401,14 +401,15 @@ func _ladrao(p: Vector3) -> void:
 	vit.falar("Pega ladrão! Minha bolsa!", 5.0)
 	Jogo.hud.recado("Pega ladrão! Alcance o trombadinha e devolva a bolsa.")
 	Jogo.hud.icone("evento", g, Color(0.95, 0.3, 0.25), "!")
-	evento = {"t": 0.0, "soltar": [g, vit], "passo": func(_dt: float, _p: Vector3) -> void:
-		if not is_instance_valid(g) or not is_instance_valid(vit) or evento.t > 55.0:
+	evento = {"t": 0.0, "g": g, "vit": vit, "soltar": [g, vit], "passo": func(_dt: float, _p: Vector3) -> void:
+		if not is_instance_valid(evento.g) or not is_instance_valid(evento.vit) or evento.t > 55.0:
 			_fim()
 			return
-		g.fuga = 10.0
-		g.perigo = Jogo.jogador.global_position
-		if g.estado != Humano.DE_PE or g.morto:
-			var q := g.global_position + Vector3(0, 0.1, 0)
+		var lad: Pedestre = evento.g
+		lad.fuga = 10.0
+		lad.perigo = Jogo.jogador.global_position
+		if lad.estado != Humano.DE_PE or lad.morto:
+			var q := lad.global_position + Vector3(0, 0.1, 0)
 			Item.soltar(Jogo.principal, "pasta", 0, q, 60.0).ao_pegar = func() -> void:
 				Jogo.ganhar(90)
 				Jogo.avisar("GENTE BOA", "Bolsa devolvida: + R$ 90")
@@ -429,7 +430,7 @@ func _enguicado(p: Vector3) -> void:
 	Jogo.hud.icone("evento", v, Color(0.3, 0.8, 0.9), "+")
 	Jogo.hud.recado("Tem um carro enguiçado aqui perto. Uma mecânica resolvia isso rapidinho.")
 	evento = {"t": 0.0, "v": v, "soltar": [v, g], "conserto": 0.0, "passo": func(_dt: float, _p: Vector3) -> void:
-		if not is_instance_valid(v) or v.destruido or evento.t > 110.0 or v.global_position.distance_to(Jogo.jogador.global_position) > 190.0:
+		if not is_instance_valid(evento.v) or evento.v.destruido or evento.t > 110.0 or evento.v.global_position.distance_to(Jogo.jogador.global_position) > 190.0:
 			_fim()}
 
 

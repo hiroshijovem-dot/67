@@ -58,6 +58,14 @@ func zerar() -> void:
 	dinheiro = 80
 
 
+## Remove um no depois de alguns segundos, mesmo que ele suma antes por outro motivo.
+func sumir(n: Node, s: float) -> void:
+	var id := n.get_instance_id()
+	get_tree().create_timer(s, false).timeout.connect(func() -> void:
+		if is_instance_id_valid(id):
+			(instance_from_id(id) as Node).queue_free())
+
+
 func ganhar(v: int) -> void:
 	if v > 0 and progresso.get("sorte", false):
 		v = int(v * 1.25)

@@ -6,6 +6,7 @@ const GENTE := {"faisca": ["Faísca", Estilo.SOL, 1.15, 2], "zuleide": ["Dona Zu
 	"juca": ["Juca Pixel", Color("b48cff"), 1.02, 3], "valdir": ["Valdir Montenegro", Estilo.BRASA, 0.7, 0], "radio": ["Rádio", Estilo.AGUA, 0.85, 1]}
 
 var mapa: Mapa
+var maquete: Mapa3D
 var painel := Painel.new()
 var mini := ColorRect.new()
 var retratos := {}
@@ -56,7 +57,10 @@ func _ready() -> void:
 	m.shader = load("res://shaders/minimapa.gdshader")
 	mini.material = m
 	mini.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	m.set_shader_parameter("mapa", mapa.tex)
+	maquete = Mapa3D.new()
+	add_child(maquete)
+	maquete.montar(mapa.tex)
+	m.set_shader_parameter("mapa", maquete.vp.get_texture())
 	add_child(mini)
 	painel.h = self
 	painel.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -283,24 +287,21 @@ func _process(dt: float) -> void:
 
 
 func raio() -> float:
-	return 74.0 if Jogo.toque else 88.0
+	return 78.0 if Jogo.toque else 100.0
 
 
 func centro_mini(v: Vector2) -> Vector2:
-	return Vector2(104, 104) if Jogo.toque else Vector2(122, v.y - 122)
+	return Vector2(108, 108) if Jogo.toque else Vector2(136, v.y - 134)
 
 
 func alcance() -> float:
 	var j := Jogo.jogador
-	return lerpf(95.0, 210.0, clampf(j.vel_mundo().length() / 38.0, 0.0, 1.0)) if j.carro else 80.0
+	return lerpf(80.0, 165.0, clampf(j.vel_mundo().length() / 38.0, 0.0, 1.0)) if j.carro else 62.0
 
 
 func _navegar(dt: float) -> void:
 	var p := Jogo.jogador.global_position
-	var m := mini.material as ShaderMaterial
-	m.set_shader_parameter("centro", Mapa.uv(p))
-	m.set_shader_parameter("escala", Vector2.ONE * alcance() / Mapa.TAM)
-	m.set_shader_parameter("giro", Jogo.camera.yaw)
+	maquete.seguir(p, Jogo.camera.yaw, alcance(), raio(), mini.visible)
 	if destino == Vector3.INF:
 		return
 	if destino_manual and p.distance_to(destino) < 16.0:
@@ -376,22 +377,25 @@ class Painel extends Control:
 		var c := h.centro_mini(v)
 		var r := h.raio()
 		var j := Jogo.jogador
-		var esc := r / h.alcance()
+		var mq := h.maquete
+		if mq.vp.size.x < 8 or not mq.cam.is_inside_tree():
+			return
 		var yaw := Jogo.camera.yaw
-		var pj := Vector2(j.global_position.x, j.global_position.z)
+		var pj := j.global_position
 		var dirx := Vector2(cos(yaw), -sin(yaw))
 		var diry := Vector2(sin(yaw), cos(yaw))
-		var para := func(w: Vector2) -> Vector2:
-			var d := (w - pj) * esc
-			return Vector2(d.dot(dirx), d.dot(diry))
 		if h.rota_pts.size() > 1:
 			var pts := PackedVector2Array()
+			var lim := h.alcance() * 1.9
 			for q in h.rota_pts:
-				pts.append(para.call(q))
+				if q.distance_to(Vector2(pj.x, pj.z)) < lim:
+					var s := mq.proj(Vector3(q.x, Cidade.altura(q) + 0.6, q.y))
+					if s != Vector2.INF:
+						pts.append(s)
 			if _pol.is_empty():
 				for k in 24:
 					_pol.append(Vector2.from_angle(k * TAU / 24.0) * (r - 3.0))
-			for s in Geometry2D.intersect_polyline_with_polygon(pts, _pol):
+			for s in (Geometry2D.intersect_polyline_with_polygon(pts, _pol) if pts.size() > 1 else []) as Array[PackedVector2Array]:
 				if s.size() < 2:
 					continue
 				for k in s.size():
@@ -415,22 +419,34 @@ class Painel extends Control:
 			var w := h.pos_icone(i)
 			if w == Vector3.INF:
 				continue
-			var p: Vector2 = para.call(Vector2(w.x, w.z))
-			var fora := p.length() > r - 6.0
+			# alfinetes: a haste nasce no chao da maquete e a bolinha fica no alto
+			var pe := mq.proj(w + Vector3(0, 0.5, 0))
+			var p := mq.proj(w + Vector3(0, h.alcance() * 0.13, 0)) if i.txt != "" else pe
+			var fora := p == Vector2.INF or p.length() > r - 6.0
 			if fora:
 				if not i.borda:
 					continue
-				p = p.normalized() * (r - 2.0)
-			_ponto(c + p, i.cor, i.txt, 9.0 if i.txt != "" else 5.5)
-		# seta do jogador
+				var d := Vector2(w.x - pj.x, w.z - pj.z)
+				p = Vector2(d.dot(dirx), d.dot(diry)).normalized() * (r - 2.0)
+			elif i.txt != "" and pe != Vector2.INF and pe.length() < r:
+				draw_line(c + pe, c + p, Estilo.PETROLEO, 4.0, true)
+				draw_line(c + pe, c + p, i.cor, 1.6, true)
+			_ponto(c + p, i.cor, i.txt, 9.0 if i.txt != "" else 5.0)
+		# seta da jogadora, deitada na maquete e com volume
 		var fr := -j.global_basis.z if j.carro == null else j.carro.frente()
-		var a := Vector2(Vector2(fr.x, fr.z).dot(dirx), Vector2(fr.x, fr.z).dot(diry)).angle()
-		var ps := PackedVector2Array()
-		for q: Vector2 in [Vector2(11, 0), Vector2(-8, 7), Vector2(-4, 0), Vector2(-8, -7)]:
-			ps.append(c + q.rotated(a))
-		draw_colored_polygon(ps, Estilo.CREME)
-		ps.append(ps[0])
-		draw_polyline(ps, Estilo.PETROLEO, 2.0, true)
+		fr = Vector3(fr.x, 0, fr.z).normalized()
+		var la := fr.cross(Vector3.UP)
+		var tm := h.alcance() * 0.1
+		var o := pj + Vector3(0, 1.0, 0)
+		var bico := c + mq.proj(o + fr * tm * 1.25)
+		var ed := c + mq.proj(o - fr * tm * 0.85 - la * tm * 0.85)
+		var di := c + mq.proj(o - fr * tm * 0.85 + la * tm * 0.85)
+		var tras := c + mq.proj(o - fr * tm * 0.4 + Vector3.UP * tm * 0.55)
+		var som := Vector2(0, 5)
+		draw_colored_polygon(PackedVector2Array([bico + som, di + som, ed + som]), Color(0, 0, 0, 0.35))
+		draw_polyline(PackedVector2Array([bico, ed, tras, di, bico]), Estilo.PETROLEO, 5.0, true)
+		draw_colored_polygon(PackedVector2Array([bico, ed, tras]), Estilo.CREME)
+		draw_colored_polygon(PackedVector2Array([bico, tras, di]), Color("e8b93a"))
 		# norte
 		var n := Vector2(0, -1)
 		n = Vector2(n.dot(dirx), n.dot(diry)) * (r + 1.0)

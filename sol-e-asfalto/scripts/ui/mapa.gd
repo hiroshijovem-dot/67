@@ -30,7 +30,7 @@ class Desenho extends Node2D:
 	func _draw() -> void:
 		var agua := Color("1d6f7c")
 		draw_rect(Rect2(ORIGEM, TAM), agua)
-		var P := 8.0
+		var P := 5.0
 		var y := ORIGEM.y
 		while y < ORIGEM.y + TAM.y:
 			var x := ORIGEM.x

@@ -26,6 +26,11 @@ var terminou := false
 var chegou := Callable()
 var rng := RandomNumberGenerator.new()
 var desvio := 0.0
+var lat := 0.0               # deslocamento lateral para ultrapassar (metros para a esquerda)
+var lat_alvo := 0.0
+var lados: Array = [0.0, 3.2, -3.2]   # corredores que pode usar no percurso (metros para a esquerda)
+var aperto := 0.0            # ha quanto tempo esta bloqueado
+var _bloqueio: Veiculo
 var _pensa := 0.0
 var _vdes := 0.0
 
@@ -120,7 +125,14 @@ func _guiar(vdes: float, dt: float) -> float:
 			i += 1
 		else:
 			break
-	return _mirar(pts[i], vdes, dt)
+	lat = move_toward(lat, lat_alvo, dt * 5.0)
+	var q := pts[i]
+	if absf(lat) > 0.05:
+		var dir := pts[mini(i + 1, pts.size() - 1)] - pts[maxi(i - 1, 0)]
+		dir.y = 0.0
+		if dir.length() > 0.5:
+			q += dir.normalized().cross(Vector3.UP) * -lat
+	return _mirar(q, vdes, dt)
 
 
 func _mirar(q: Vector3, vdes: float, dt: float) -> float:
@@ -250,8 +262,8 @@ func _rota(dt: float) -> void:
 	_pensa -= dt
 	if _pensa <= 0.0:
 		_pensa = 0.1
-		desvio = _desviar()
-	_guiar(vd, dt)
+		_vdes = _ultrapassar(vel_max)
+	_guiar(minf(vd, _vdes), dt)
 	var f := pts[pts.size() - 1] - p
 	f.y = 0.0
 	if i >= pts.size() - 1 and f.length() < 11.0:
@@ -262,6 +274,61 @@ func _rota(dt: float) -> void:
 			terminou = true
 			if chegou.is_valid():
 				chegou.call()
+
+
+## Escolhe o corredor com mais espaco e devolve a velocidade segura nele.
+func _ultrapassar(vd: float) -> float:
+	desvio = 0.0
+	var melhor := lat_alvo
+	var nota := -INF
+	for x: float in lados:
+		var e := _espaco(x - lat).x - absf(x) * 1.5 - absf(x - lat_alvo) * 2.0
+		if e > nota:
+			nota = e
+			melhor = x
+	lat_alvo = melhor
+	var aqui := _espaco(0.0)
+	var livre := vd if aqui.x >= 44.0 else minf(vd, maxf(0.0, aqui.y) + maxf(0.0, aqui.x - 1.0) * 0.8)
+	if absf(lat_alvo - lat) > 0.5 and _espaco(lat_alvo - lat).x > 9.0:
+		livre = maxf(livre, 6.0)
+	# bloqueado: buzina, assusta quem esta na frente e, por fim, empurra
+	if livre < 2.0 and absf(v.vf) < 2.0:
+		aperto += 0.1
+	else:
+		aperto = maxf(0.0, aperto - 0.05)
+	if aperto > 1.2:
+		livre = maxf(livre, 5.0)
+		if is_instance_valid(_bloqueio) and _bloqueio.motorista is Piloto and _bloqueio.motorista.modo == "transito":
+			_bloqueio.motorista.medo = 5.0
+			if aperto > 4.0 and not Jogo.transito._visivel(_bloqueio.global_position, 25.0):
+				_bloqueio.queue_free()
+				aperto = 0.0
+	return livre
+
+
+## x = metros livres no corredor deslocado para a esquerda; y = velocidade de quem esta na frente.
+func _espaco(esq: float) -> Vector2:
+	var t := v.global_transform.affine_inverse()
+	var r := Vector2(45.0, 0.0)
+	for o in Jogo.veiculos:
+		if o == v:
+			continue
+		var l := t * o.global_position
+		if l.z > v.d.l or l.z < -50.0 or absf(l.y) > 3.0:
+			continue
+		var alinh := absf(o.global_basis.z.dot(v.global_basis.z))
+		if absf(l.x + esq) > (v.d.w + lerpf(o.d.l, o.d.w, alinh)) * 0.5 + 0.35:
+			continue
+		if absf(esq) < 0.1 and l.z > 0.0:
+			continue
+		var vo := o.linear_velocity.dot(-v.global_basis.z)
+		var gap: float = -l.z - (v.d.l + lerpf(o.d.w, o.d.l, alinh)) * 0.5
+		var e := gap + vo * 1.4
+		if e < r.x:
+			r = Vector2(maxf(e, -5.0), vo)
+			if absf(esq) < 0.1:
+				_bloqueio = o
+	return r
 
 
 ## Tenta contornar obstaculos em alta velocidade.
@@ -315,7 +382,9 @@ func _perseguir(dt: float) -> void:
 			var b := pts[i + 1] - pts[i]
 			var vc := lerpf(vel_max, 9.0, clampf(a.angle_to(b) / 1.25, 0.0, 1.0))
 			vd = minf(vd, sqrt(vc * vc + 16.0 * maxf(0.0, a.length() - 6.0)))
-		_guiar(vd, dt)
+		if _pensa == 0.1:
+			_vdes = _ultrapassar(vel_max)
+		_guiar(minf(vd, _vdes), dt)
 
 
 func _visao(q: Vector3) -> bool:

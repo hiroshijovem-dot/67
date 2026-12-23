@@ -13,15 +13,15 @@ const JUNTAS: Array[Vector3] = [
 ]
 const PAIS: Array[int] = [-1, 0, 1, 1, 3, 1, 5, 0, 7, 8, 0, 10, 11]
 
-const PELES: Array[Color] = [Color(0.48, 0.33, 0.25), Color(0.6, 0.43, 0.32), Color(0.73, 0.54, 0.41), Color(0.84, 0.66, 0.52), Color(0.92, 0.77, 0.65)]
+const PELES: Array[Color] = [Color(0.54, 0.38, 0.29), Color(0.66, 0.48, 0.37), Color(0.77, 0.58, 0.45), Color(0.86, 0.69, 0.55), Color(0.93, 0.79, 0.67)]
 const ROUPAS: Array[Color] = [Color(0.9, 0.35, 0.25), Color(0.15, 0.5, 0.55), Color(0.95, 0.78, 0.3), Color(0.92, 0.9, 0.84), Color(0.35, 0.4, 0.62), Color(0.5, 0.65, 0.35), Color(0.85, 0.5, 0.6), Color(0.2, 0.2, 0.24), Color(0.95, 0.55, 0.2)]
 const CALCAS: Array[Color] = [Color(0.2, 0.28, 0.42), Color(0.3, 0.38, 0.5), Color(0.55, 0.47, 0.36), Color(0.18, 0.18, 0.2), Color(0.4, 0.42, 0.3), Color(0.6, 0.3, 0.25)]
 
 ## Personagens da historia e uniformes.
 const FIXOS := {
-	"faisca": {"pele": Color(0.63, 0.45, 0.33), "camisa": Color(0.98, 0.8, 0.22), "manga": 0.0, "calca": Color(0.93, 0.42, 0.14), "sapato": Color(0.24, 0.17, 0.13), "cabelo": "cachos", "cor_cabelo": Color(0.13, 0.07, 0.05), "faixa": Color(0.08, 0.62, 0.62), "cintura": Color(0.93, 0.42, 0.14), "luva": Color(0.2, 0.2, 0.22), "corpo": -0.12, "fem": true},
-	"zuleide": {"pele": Color(0.6, 0.43, 0.32), "camisa": Color(0.82, 0.25, 0.4), "manga": 0.5, "calca": Color(0.3, 0.25, 0.5), "saia": true, "sapato": Color(0.8, 0.6, 0.3), "cabelo": "coque", "cor_cabelo": Color(0.7, 0.68, 0.66), "avental": Color(0.96, 0.94, 0.88), "corpo": 0.5, "fem": true, "altura": 0.93},
-	"tiao": {"pele": Color(0.5, 0.35, 0.27), "camisa": Color(0.2, 0.42, 0.5), "manga": 0.5, "calca": Color(0.2, 0.25, 0.36), "sapato": Color(0.15, 0.13, 0.12), "cabelo": "bone", "cor_cabelo": Color(0.15, 0.12, 0.1), "cor_chapeu": Color(0.95, 0.72, 0.16), "barba": true, "corpo": 0.55, "altura": 1.05},
+	"faisca": {"pele": Color(0.72, 0.53, 0.4), "camisa": Color(0.98, 0.8, 0.22), "manga": 0.0, "calca": Color(0.93, 0.42, 0.14), "sapato": Color(0.24, 0.17, 0.13), "cabelo": "cachos", "cor_cabelo": Color(0.13, 0.07, 0.05), "faixa": Color(0.08, 0.62, 0.62), "cintura": Color(0.93, 0.42, 0.14), "luva": Color(0.2, 0.2, 0.22), "corpo": -0.12, "fem": true},
+	"zuleide": {"pele": Color(0.66, 0.48, 0.37), "camisa": Color(0.82, 0.25, 0.4), "manga": 0.5, "calca": Color(0.3, 0.25, 0.5), "saia": true, "sapato": Color(0.8, 0.6, 0.3), "cabelo": "coque", "cor_cabelo": Color(0.7, 0.68, 0.66), "avental": Color(0.96, 0.94, 0.88), "corpo": 0.5, "fem": true, "altura": 0.93},
+	"tiao": {"pele": Color(0.56, 0.4, 0.31), "camisa": Color(0.2, 0.42, 0.5), "manga": 0.5, "calca": Color(0.2, 0.25, 0.36), "sapato": Color(0.15, 0.13, 0.12), "cabelo": "bone", "cor_cabelo": Color(0.15, 0.12, 0.1), "cor_chapeu": Color(0.95, 0.72, 0.16), "barba": true, "corpo": 0.55, "altura": 1.05},
 	"juca": {"pele": Color(0.8, 0.61, 0.47), "camisa": Color(0.45, 0.25, 0.7), "manga": 1.0, "calca": Color(0.55, 0.47, 0.36), "bermuda": true, "sapato": Color(0.95, 0.95, 0.9), "cabelo": "fones", "cor_cabelo": Color(0.1, 0.65, 0.6), "corpo": -0.3, "altura": 0.96},
 	"valdir": {"pele": Color(0.92, 0.76, 0.65), "camisa": Color(0.93, 0.91, 0.86), "manga": 1.0, "terno": Color(0.95, 0.93, 0.88), "calca": Color(0.9, 0.88, 0.82), "sapato": Color(0.35, 0.16, 0.08), "cabelo": "careca", "cor_cabelo": Color(0.8, 0.8, 0.8), "bigode": true, "corpo": 0.75, "gravata": Color(0.7, 0.12, 0.12), "altura": 1.02},
 	"policial": {"pele": Color(0.72, 0.53, 0.4), "camisa": Color(0.4, 0.5, 0.62), "manga": 0.5, "calca": Color(0.13, 0.17, 0.26), "sapato": Color(0.08, 0.08, 0.09), "cabelo": "quepe", "cor_cabelo": Color(0.1, 0.08, 0.07), "cor_chapeu": Color(0.13, 0.17, 0.26), "colete": Color(0.1, 0.13, 0.2), "corpo": 0.15},

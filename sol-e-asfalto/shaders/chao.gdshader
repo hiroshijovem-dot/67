@@ -16,7 +16,7 @@ void fragment() {
 	float e = clamp(fwidth(p.x) + fwidth(p.y), 0.01, 1.0);
 	float det = 1.0 - smoothstep(0.25, 0.9, e);
 	float n = ns(p * 0.35) * 0.6 + ns(p * 1.7) * 0.4;
-	float fino = mix(0.5, h1(floor(p * 9.0)), 1.0 - smoothstep(0.05, 0.25, e));
+	float fino = mix(0.5, ns(p * 7.0) * 0.55 + ns(p * 19.0) * 0.45, 1.0 - smoothstep(0.03, 0.2, e));
 	vec3 c = vec3(0.4);
 	float rug = 0.95;
 	if (t == 0) {

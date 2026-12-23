@@ -423,12 +423,13 @@ func _colide(t: Transform3D, p: Vector3, tam: Vector3) -> void:
 	corpo.add_child(cs)
 
 
-func _pegada(t: Transform3D, p: Vector3, tam: Vector3, cor: Color) -> void:
+## alt = altura do predio; bico = altura do telhado de quatro aguas (0 = laje).
+func _pegada(t: Transform3D, p: Vector3, tam: Vector3, cor: Color, alt: float, bico := 0.0, cor3 := Color(0, 0, 0, 0)) -> void:
 	var pts := PackedVector2Array()
 	for s: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
 		var w := t * (p + Vector3(s.x * tam.x * 0.5, 0, s.y * tam.z * 0.5))
 		pts.append(Vector2(w.x, w.z))
-	pegadas.append([pts, cor])
+	pegadas.append([pts, cor, (t * p).y, alt, bico, cor3 if cor3.a > 0.0 else cor])
 
 
 ## Quatro paredes com janelas alinhadas. p = centro da base.
@@ -639,7 +640,7 @@ func _loja(t: Transform3D, w: float, d: float, tipo: String, nome: String, bairr
 	_tralha_telhado(t, Vector3(0, alt + 0.25 + h, zc), Vector3(w, 0, pr))
 	_placa(t, Vector3(0, alt + 0.55, zf + 0.34), nome, 0.8 if nome.length() < 15 else 0.66, Color(1, 0.98, 0.9), tema.darkened(0.25), w * 0.96)
 	_toldo(t, Vector3(0, alt - 0.35, zf + 0.05), w * 0.96, tema)
-	_pegada(t, Vector3(0, 0, zc), Vector3(w, 0, pr), Color(0.98, 0.74, 0.2))
+	_pegada(t, Vector3(0, 0, zc), Vector3(w, 0, pr), Color(0.98, 0.74, 0.2), alt + 0.25 + h, 0.0, tema.lightened(0.15))
 	# balcao em L no fundo, com caixa registradora
 	var zb := zc - pr * 0.5 + 2.3
 	var xb := w * 0.5 - 2.6
@@ -736,7 +737,7 @@ func _q_centro(q: Dictionary) -> void:
 			sol.caixa(p, Vector3(tw * 0.4, 3.2, td * 0.4), cor.darkened(0.15))
 			sol.tubo(p + Vector3(0, 3.2, 0), p + Vector3(0, rng.randf_range(9, 15), 0), 0.12, 5, Color(0.7, 0.2, 0.15))
 			sol.xf = Transform3D.IDENTITY
-		_pegada(t, Vector3(0, 0, z), tam, Color(0.62, 0.6, 0.56))
+		_pegada(t, Vector3(0, 0, z), tam, Color(0.62, 0.6, 0.56), p.y, 0.0, cor)
 
 
 ## Pilares verticais salientes: quebram a chapa lisa da torre.
@@ -794,7 +795,7 @@ func _sobrado(t: Transform3D, w: float, d: float, z: float, andares: int, nome :
 	sol.xf = Transform3D.IDENTITY
 	_toldo(t, Vector3(w * 0.18, 3.35, zz + pr * 0.5 + 0.02), w * 0.45, CORES_MORRO[rng.randi() % CORES_MORRO.size()])
 	_tralha_telhado(t, Vector3(0, 4.2 + h, zz), Vector3(w, 0, pr))
-	_pegada(t, Vector3(0, 0, zz), Vector3(w, 0, pr), cor.lerp(Color(0.62, 0.6, 0.56), 0.6))
+	_pegada(t, Vector3(0, 0, zz), Vector3(w, 0, pr), cor.lerp(Color(0.62, 0.6, 0.56), 0.6), 4.2 + h, 0.0, cor)
 	if nome != "":
 		_placa(t, Vector3(0, 4.9, zz + pr * 0.5 + 0.32), nome, 1.05, Color(1, 0.95, 0.8), Color(0.6, 0.12, 0.1), w * 0.86)
 
@@ -817,7 +818,7 @@ func _q_orla(q: Dictionary) -> void:
 			_toldo(t, Vector3(0, 3.5, z + pr * 0.5), w * 0.6, Color(0.1, 0.55, 0.55))
 		if not l.norte and rng.randf() < 0.3:
 			_placa(t, Vector3(0, 4.4 + tam.y + 1.8, z + tam.z * 0.5), ["HOTEL SARGAÇO", "MARÉ MANSA", "HOTEL BRISA", "FLAT CORAL"][rng.randi() % 4], 1.5, Color(1.0, 0.45, 0.35))
-		_pegada(t, Vector3(0, 0, z), Vector3(w, 0, pr), Color(0.72, 0.66, 0.58))
+		_pegada(t, Vector3(0, 0, z), Vector3(w, 0, pr), Color(0.72, 0.66, 0.58), 4.4 + tam.y, 0.0, cor)
 
 
 func _q_casas(q: Dictionary) -> void:
@@ -874,7 +875,7 @@ func _casa(l: Dictionary) -> void:
 		sol.xf = t
 		sol.caixa(Vector3(x + cw * 0.5 + 0.9, 0, z - cd * 0.3), Vector3(1.3, 2.6, 1.3), cor.darkened(0.1))
 		sol.xf = Transform3D.IDENTITY
-	_pegada(t, Vector3(x, 0, z), tam, Color(0.78, 0.5, 0.38))
+	_pegada(t, Vector3(x, 0, z), tam, Color(0.78, 0.5, 0.38), tam.y, 2.2, cor)
 
 
 func _q_morro(q: Dictionary) -> void:
@@ -913,7 +914,7 @@ func _barraco(l: Dictionary) -> void:
 			sol.caixa(Vector3(x + cw * 0.2, y + 0.02, z + cd * 0.5 + 0.03), Vector3(0.95, 2.05, 0.1), CORES_MORRO[rng.randi() % CORES_MORRO.size()].darkened(0.3))
 		sol.xf = Transform3D.IDENTITY
 		y += 2.98
-	_pegada(t, Vector3.ZERO, Vector3(w, 0, d), cor.lerp(Color(0.6, 0.45, 0.36), 0.4))
+	_pegada(t, Vector3.ZERO, Vector3(w, 0, d), cor.lerp(Color(0.6, 0.45, 0.36), 0.4), y, 0.0, cor)
 	# laje: caixa d'agua, vergalhao, varal
 	var o := rng.randf()
 	if o < 0.55:
@@ -959,7 +960,7 @@ func _galpao(t: Transform3D, w: float, d: float, z: float, h: float, cor: Color,
 		sol.caixa(Vector3(-w * 0.2, 0.5 + k * 1.0, z + d * 0.5 + 0.03), Vector3(5, 0.08, 0.25), Color(0.4, 0.43, 0.45))
 	sol.caixa(Vector3(w * 0.28, 0, z + d * 0.5), Vector3(1.1, 2.2, 0.2), Color(0.55, 0.2, 0.12))
 	sol.xf = Transform3D.IDENTITY
-	_pegada(t, Vector3(0, 0, z), tam, Color(0.52, 0.54, 0.55))
+	_pegada(t, Vector3(0, 0, z), tam, Color(0.52, 0.54, 0.55), h, hh, cor)
 	if nome != "":
 		_placa(t, Vector3(0, h - 0.7, z + d * 0.5 + 0.3), nome, 1.1, Color(1, 0.95, 0.85), Color(0.12, 0.35, 0.4), w * 0.75)
 
@@ -994,7 +995,7 @@ func _q_porto(q: Dictionary) -> void:
 			for k in alt:
 				_conteiner(t, p + Vector3(0, k * 2.6, 0), cores[rng.randi() % cores.size()])
 			_colide(t, p, Vector3(2.5, 2.6 * alt, 6.6))
-			_pegada(t, p, Vector3(2.5, 0, 6.6), cores[rng.randi() % cores.size()])
+			_pegada(t, p, Vector3(2.5, 0, 6.6), cores[rng.randi() % cores.size()], 2.6 * alt)
 	if grande:
 		_rampa(t * Transform3D(Basis.IDENTITY, Vector3(x0 + nx * 3.1, 0, 6)), 5.0, 11.0, 2.9)
 		if q.j == 2:
@@ -1064,7 +1065,7 @@ func _oficina(t: Transform3D, w: float, d: float) -> void:
 	sol.xf = Transform3D.IDENTITY
 	_colide(t, Vector3(0, 5.2, z), Vector3(w + 0.6, 0.4, 14.6))
 	_placa(t, Vector3(0, 6.45, z + 7.25), "OFICINA DO TIÃO", 1.15, Color(0.1, 0.16, 0.18))
-	_pegada(t, Vector3(0, 0, z), Vector3(w, 0, 14), Color(0.1, 0.55, 0.56))
+	_pegada(t, Vector3(0, 0, z), Vector3(w, 0, 14), Color(0.1, 0.55, 0.56), 5.6)
 	locais["oficina"] = t * Vector3(0, 0.1, z)
 	locais["oficina_frente"] = t * Vector3(3.5, 0.1, d * 0.5 - 1.0)
 	frentes["oficina"] = t.basis.z
@@ -1208,7 +1209,7 @@ func _q_obra(q: Dictionary) -> void:
 	_colide(t, Vector3(-hx + 9, 0, hz - 8), Vector3(7, 2.8, 2.8))
 	for k in 10:
 		_inst("cone", _tr(t * Vector3(-7 + k * 1.6, 0, hz + 1.2 + (k % 2) * 0.4), 0))
-	_pegada(t, Vector3.ZERO, Vector3(W, 0, D), Color(0.85, 0.66, 0.25))
+	_pegada(t, Vector3.ZERO, Vector3(W, 0, D), Color(0.85, 0.66, 0.25), niveis * ALT)
 	locais["obra"] = t * Vector3(0, 0.2, hz - 5)
 	locais["obra_centro"] = t * Vector3(0, 0.3, 0)
 	locais["obra_topo"] = t * Vector3(0, niveis * ALT + 0.1, 0)
@@ -1304,7 +1305,7 @@ func _q_largo(q: Dictionary) -> void:
 	sol.xf = ig * Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(0, 7.6, 12.0))
 	sol.disco(Vector3(0, 0.16, 0), 1.1, 16, Color(0.9, 0.55, 0.2, 0.75))
 	sol.xf = Transform3D.IDENTITY
-	_pegada(ig, Vector3.ZERO, Vector3(12, 0, 24), Color(0.92, 0.86, 0.7))
+	_pegada(ig, Vector3.ZERO, Vector3(12, 0, 24), Color(0.92, 0.86, 0.7), 10.0, 4.0)
 	# boteco (lado oeste) virado para leste
 	var bt := t * Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(-hx + 8, 0, hz - 16))
 	_sobrado(bt, 15, 15, 0, 1, "BOTECO DA ZULEIDE", Color(0.95, 0.72, 0.3))
@@ -1326,7 +1327,7 @@ func _q_largo(q: Dictionary) -> void:
 	sol.xf = Transform3D.IDENTITY
 	_caixa_dagua(gt, Vector3(5, 7.3, -3))
 	_placa(gt, Vector3(-2.5, 3.75, 7.2), "FAÍSCA MOTOS", 0.75, Color(1, 0.85, 0.3))
-	_pegada(gt, Vector3.ZERO, Vector3(15, 0, 14), Color(0.95, 0.5, 0.25))
+	_pegada(gt, Vector3.ZERO, Vector3(15, 0, 14), Color(0.95, 0.5, 0.25), 7.3)
 	locais["casa"] = gt * Vector3(4.5, 0.1, 9.0)
 	locais["casa_vaga"] = gt * Vector3(-2.5, 0.3, 12.0)
 	frentes["casa"] = gt.basis.z
@@ -1367,7 +1368,7 @@ func _farol() -> void:
 	_colide(t, Vector3.ZERO, Vector3(6.5, 27, 6.5))
 	locais["farol"] = o + Vector3(0, 27.0, 0)
 	locais["farol_base"] = Vector3(o.x + 9, o.y + 0.9, o.z)
-	_pegada(t, Vector3.ZERO, Vector3(8, 0, 8), Color(0.95, 0.4, 0.25))
+	_pegada(t, Vector3.ZERO, Vector3(8, 0, 8), Color(0.95, 0.4, 0.25), 27.0, 2.0)
 
 
 func _cais() -> void:
@@ -1489,7 +1490,7 @@ func _quiosque(t: Transform3D, k: int) -> void:
 	_placa(t, Vector3(0, 2.15, 2.35), ["COCO GELADO", "PASTEL", "CALDO DE CANA", "AÇAÍ", "TAPIOCA", "PEIXE FRITO", "SUCOS"][k % 7], 0.55, Color(1, 1, 0.95), cor.darkened(0.35), 5.4)
 	for i in 2:
 		_inst("mesa", t * _tr(Vector3(-3.5 + i * 7.0, 0, 5.5), 0), cor)
-	_pegada(t, Vector3.ZERO, Vector3(7, 0, 6), cor)
+	_pegada(t, Vector3.ZERO, Vector3(7, 0, 6), cor, 2.7, 1.9)
 
 
 # ------------------------------------------------------------------ mobiliario urbano
