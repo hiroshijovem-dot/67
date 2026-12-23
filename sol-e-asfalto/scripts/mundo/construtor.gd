@@ -276,7 +276,7 @@ func _piso_quarteirao(q: Dictionary) -> void:
 		for s in range(1, leque.size() - 1):
 			var t0 := leque[0]
 			chao.extra = Vector2(7, 0)
-			chao.tri(t0, leque[s + 1], leque[s], Color.BLACK)
+			chao.tri(t0, leque[s], leque[s + 1], Color.BLACK)
 			chao_col.append_array([t0, leque[s], leque[s + 1]])
 		var cn: Vector2 = ci[(k + 1) % 4]
 		var fn: Vector2 = cs[(k + 1) % 4]

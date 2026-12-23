@@ -587,3 +587,126 @@ func t_ia_policia() -> void:
 	confere(perto > n * 0.4, "viatura por perto em %d de %d s" % [perto, n])
 	j.movimento = Vector2.ZERO
 
+
+
+# ---------------------------------------------------------------- varredura da cidade atras de defeito
+
+func _bate(a: Vector3, b: Vector3, m := 1) -> Dictionary:
+	return P.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(a, b, m))
+
+
+func t_varrer() -> void:
+	await seg(0.3)
+	var cd := Jogo.cidade
+	# 1. chao: toda a cidade em passos de 3 m
+	var sem := []
+	var l := Cidade.limite().grow(30.0)
+	var y := l.position.y
+	while y < l.end.y:
+		var x := l.position.x
+		while x < l.end.x:
+			var w := Cidade.warp(Vector2(x, y))
+			if _bate(Vector3(w.x, 200, w.y), Vector3(w.x, -20, w.y)).is_empty():
+				sem.append(Vector2i(int(x), int(y)))
+			x += 3.0
+		y += 3.0
+	print("  sem chao: ", sem.size(), " ", sem.slice(0, 12))
+	# 2. rua: degraus e obstaculos ao longo das faixas
+	var deg := []
+	var obs := {}
+	for ei in cd.arestas.size():
+		for de: int in [cd.arestas[ei].a, cd.arestas[ei].b]:
+			for k in int(cd.arestas[ei].faixas):
+				var f := cd.faixa(ei, de, k)
+				var ant := INF
+				for i in f.size() - 1:
+					var n := int(f[i].distance_to(f[i + 1]) / 1.5) + 1
+					for q in n:
+						var p := f[i].lerp(f[i + 1], float(q) / n)
+						var h := _bate(p + Vector3(0, 3.5, 0), p - Vector3(0, 4, 0))
+						if h.is_empty():
+							deg.append([Vector3i(p), "buraco"])
+							ant = INF
+							continue
+						if absf(h.position.y - ant) > 0.35 and ant != INF:
+							deg.append([Vector3i(p), snappedf(h.position.y - ant, 0.01)])
+						ant = h.position.y
+					var dir := (f[i + 1] - f[i]).normalized()
+					var la := dir.cross(Vector3.UP) * 1.1
+					for s: float in [-1.0, 0.0, 1.0]:
+						var h := _bate(f[i] + la * s + Vector3(0, 1.0, 0), f[i + 1] + la * s + Vector3(0, 1.0, 0))
+						if not h.is_empty():
+							obs[Vector3i((h.position / 2.0).round() * 2.0)] = [ei, snappedf(h.normal.y, 0.1)]
+	print("  degraus na rua: ", deg.size(), " ", deg.slice(0, 14))
+	print("  obstaculos na pista: ", obs.size(), " ", obs.keys().slice(0, 14))
+	# 3. predios encavalados ou em cima da rua
+	var pg: Array = Jogo.mundo.pegadas
+	var enc := []
+	var rua := []
+	for i in pg.size():
+		var a := Rect2(pg[i][0][0], Vector2.ZERO)
+		for q: Vector2 in pg[i][0]:
+			a = a.expand(q)
+			if cd.na_rua(Cidade.unwarp(q)) and Cidade.limite().has_point(Cidade.unwarp(q)):
+				rua.append([i, Vector2i(q), pg[i][3]])
+		for j in range(i + 1, pg.size()):
+			if (pg[j][0][0] as Vector2).distance_to(pg[i][0][0]) > 60.0:
+				continue
+			for r: PackedVector2Array in Geometry2D.intersect_polygons(pg[i][0], pg[j][0]):
+				var ar := 0.0
+				for k in r.size():
+					ar += r[k].cross(r[(k + 1) % r.size()]) * 0.5
+				if absf(ar) > 1.0:
+					enc.append([Vector2i(r[0]), snappedf(absf(ar), 0.1)])
+	print("  predios: ", pg.size(), " encavalados: ", enc.size(), " ", enc.slice(0, 14))
+	print("  predio na rua/calcada: ", rua.size(), " ", rua.slice(0, 14))
+	# 4. objetos soltos enterrados, voando ou dentro de predio
+	var ruins := {}
+	for tipo: String in Jogo.mundo.instancias:
+		for it: Dictionary in Jogo.mundo.instancias[tipo]:
+			var p: Vector3 = it.t.origin
+			var h := _bate(p + Vector3(0, 0.6, 0), p - Vector3(0, 6, 0))
+			var ruim := ""
+			if h.is_empty(): ruim = "sem chao"
+			elif p.y - h.position.y > 0.4: ruim = "voando"
+			for g: Array in pg:
+				if (g[0][0] as Vector2).distance_to(Vector2(p.x, p.z)) < 60.0 and p.y < g[2] + g[3] - 1.0 and Geometry2D.is_point_in_polygon(Vector2(p.x, p.z), g[0]): ruim = "dentro de predio"
+			if cd.na_rua(Cidade.unwarp(Vector2(p.x, p.z))) and Cidade.limite().has_point(Cidade.unwarp(Vector2(p.x, p.z))): ruim += " na rua"
+			if ruim != "":
+				var kk := tipo + ": " + ruim
+				if not ruins.has(kk): ruins[kk] = []
+				ruins[kk].append(Vector3i(p))
+	for k: String in ruins:
+		print("  ", k, " = ", ruins[k].size(), " ", ruins[k].slice(0, 5))
+
+
+## Fotos na altura da rua, uma por quarteirao e as bordas. t_giro0..3 dividem a cidade em quatro.
+func _giro(parte: int) -> void:
+	P.menu.visible = false
+	Jogo.hud.visible = false
+	Jogo.clima.hora = 13.0
+	P.set_process(false)
+	var cam := Camera3D.new()
+	cam.fov = 70.0
+	cam.far = 900.0
+	add_child(cam)
+	var n := 0
+	for i in Cidade.XL.size():
+		for j in Cidade.ZL.size():
+			n += 1
+			if n % 4 != parte:
+				continue
+			var a := Cidade.p3(Vector2(Cidade.XL[i], Cidade.ZL[j]), 9.0)
+			var al := Cidade.p3(Vector2(Cidade.XL[i] + (45.0 if i < 9 else -45.0), Cidade.ZL[j] + (40.0 if j < 6 else -40.0)), 2.0)
+			cam.look_at_from_position(a, al, Vector3.UP)
+			cam.current = true
+			await seg(0.1)
+			cam.current = true
+			await foto("g%d_%d" % [i, j])
+	print("  ok fotos")
+
+
+func t_giro0() -> void: await _giro(0)
+func t_giro1() -> void: await _giro(1)
+func t_giro2() -> void: await _giro(2)
+func t_giro3() -> void: await _giro(3)
